@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useState, type CSSProperties, type Dispatch, type SetStateAction } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { progressPct } from "@/lib/movementLibrary";
 import type { MovementRow } from "@/lib/types";
@@ -36,7 +36,7 @@ const DEFAULT_UNIT: Record<MovementRow["categoria"], Unidade> = {
   benchmarks: "tempo",
 };
 
-const fieldStyle: React.CSSProperties = {
+const fieldStyle: CSSProperties = {
   background: "#1f2024",
   border: "1px solid rgba(255,255,255,0.16)",
   borderRadius: 8,
@@ -98,6 +98,18 @@ function statusOf(list: HistoryEntry[], i: number): { status: Status; delta: str
   return { status: better ? "up" : "down", delta: `${diff > 0 ? "+" : "−"}${mag}` };
 }
 
+function parseMeta(s: string, fam: Familia): number | null {
+  const t = s.trim();
+  if (fam === "tempo") {
+    const m = t.match(/^(\d+):([0-5]?\d)$/);
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  }
+  const m = t.replace(",", ".").match(/\d+(\.\d+)?/);
+  if (!m) return null;
+  const v = Number(m[0]);
+  return fam === "peso" && /kg/i.test(t) ? v * LB_PER_KG : v;
+}
+
 function Badge({ status, delta }: { status: Status; delta: string }) {
   const c = COLORS[status];
   const text = status === "base" ? "1º teste" : status === "eq" ? "= igual" : `${status === "up" ? "▲" : "▼"} ${delta}`;
@@ -120,15 +132,14 @@ function Badge({ status, delta }: { status: Status; delta: string }) {
   );
 }
 
+function Delta({ status, delta }: { status: Status; delta: string }) {
+  const text = status === "base" ? "1º teste" : status === "eq" ? "= igual" : `${status === "up" ? "▲" : "▼"} ${delta}`;
+  return <span style={{ color: COLORS[status], fontSize: 12.5, fontWeight: 700, whiteSpace: "nowrap" }}>{text}</span>;
+}
+
 function HistoryChart({ list }: { list: HistoryEntry[] }) {
   const n = list.length;
-  if (n < 2) {
-    return (
-      <div className="text-[12px] py-3 text-center" style={{ color: "#6c6c72" }}>
-        Registre mais um teste para ver a linha de evolução.
-      </div>
-    );
-  }
+  if (n < 2) return null;
   const fam = familiaDe(list[0].unidade);
   const vals = list.map(baseValue);
   let lo = Math.min(...vals);
@@ -137,24 +148,14 @@ function HistoryChart({ list }: { list: HistoryEntry[] }) {
     lo -= 1;
     hi += 1;
   }
-  const p = (hi - lo) * 0.15;
-  const min = lo - p;
-  const max = hi + p;
-  const W = 320, H = 170, L = 46, R = 14, T = 14, B = 28;
+  const W = 320, H = 110, L = 22, R = 22, T = 24, B = 84;
   const x = (i: number) => L + (i * (W - L - R)) / (n - 1);
-  const y = (v: number) => T + (1 - (v - min) / (max - min)) * (H - T - B);
-  const fmtY = (v: number) => (fam === "tempo" ? fmtTempo(v) : fam === "peso" ? `${fmtNum(v)} lb` : fmtNum(v));
-  const ticks = [hi, (hi + lo) / 2, lo];
+  const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (B - T);
+  const fmtV = (v: number) => (fam === "tempo" ? fmtTempo(v) : fmtNum(v));
   const step = Math.ceil(n / 6);
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto" }} role="img" aria-label="Gráfico de linhas da evolução dos testes">
-      {ticks.map((t, k) => (
-        <g key={k}>
-          <line x1={L} x2={W - R} y1={y(t)} y2={y(t)} stroke="rgba(255,255,255,0.08)" strokeWidth={1} />
-          <text x={L - 6} y={y(t) + 3.5} textAnchor="end" fontSize={10} fill="#6c6c72">{fmtY(t)}</text>
-        </g>
-      ))}
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", marginTop: 12 }} role="img" aria-label="Gráfico de linhas da evolução dos testes">
       {list.map((e, i) =>
         i === 0 ? null : (
           <line
@@ -174,8 +175,11 @@ function HistoryChart({ list }: { list: HistoryEntry[] }) {
           <circle cx={x(i)} cy={y(vals[i])} r={5} fill={COLORS[statusOf(list, i).status]} stroke="#17181b" strokeWidth={2}>
             <title>{`${fmtData(e.data)} — ${display(e).main}`}</title>
           </circle>
+          {(n <= 8 || i === 0 || i === n - 1) && (
+            <text x={x(i)} y={y(vals[i]) - 10} textAnchor="middle" fontSize={10} fill="#9a9a9f">{fmtV(vals[i])}</text>
+          )}
           {(i === n - 1 || (i % step === 0 && n - 1 - i >= Math.ceil(step / 2))) && (
-            <text x={x(i)} y={H - 8} textAnchor="middle" fontSize={10} fill="#6c6c72">{fmtDataCurta(e.data)}</text>
+            <text x={x(i)} y={H - 6} textAnchor="middle" fontSize={10} fill="#6c6c72">{fmtDataCurta(e.data)}</text>
           )}
         </g>
       ))}
@@ -186,9 +190,11 @@ function HistoryChart({ list }: { list: HistoryEntry[] }) {
 function AddForm({
   defaultUnit,
   onAdd,
+  onDone,
 }: {
   defaultUnit: Unidade;
   onAdd: (data: string, valor: number, unidade: Unidade) => Promise<string | null>;
+  onDone: () => void;
 }) {
   const [data, setData] = useState(() => new Date().toLocaleDateString("sv-SE"));
   const [texto, setTexto] = useState("");
@@ -221,13 +227,16 @@ function AddForm({
     setSaving(true);
     const e = await onAdd(data, valor, unidade);
     setSaving(false);
-    if (e) setErro(e);
-    else setTexto("");
+    if (e) {
+      setErro(e);
+    } else {
+      setTexto("");
+      onDone();
+    }
   }
 
   return (
-    <div className="mt-3">
-      <div className="text-[10px] uppercase font-extrabold mb-1.5" style={{ color: "#6c6c72" }}>Novo reteste</div>
+    <div className="mt-2">
       <div className="flex gap-1.5 flex-wrap">
         <input type="date" value={data} onChange={(e) => setData(e.target.value)} style={{ ...fieldStyle, flex: "1 1 120px" }} />
         <input
@@ -311,22 +320,38 @@ export default function MovementTable({
     if (data) setRows((prev) => [...prev, data as MovementRow]);
   }
 
+  async function syncFields(row: MovementRow, all: HistoryEntry[]) {
+    if (!all.length) return;
+    const fam = familiaDe(all[all.length - 1].unidade);
+    const l = all.filter((e) => familiaDe(e.unidade) === fam);
+    const fmt = (e: HistoryEntry) =>
+      fam === "peso" ? String(Math.round(baseValue(e) * 10) / 10) : fam === "tempo" ? fmtTempo(e.valor) : String(e.valor);
+    const start_val = fmt(l[0]);
+    const atual = fmt(l[l.length - 1]);
+    setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, start_val, atual } : r)));
+    await supabase.from("movement_rows").update({ start_val, atual }).eq("id", row.id);
+  }
+
   async function addEntry(row: MovementRow, data: string, valor: number, unidade: Unidade): Promise<string | null> {
     const { data: novo, error } = await supabase
       .from("movement_history")
       .insert({ row_id: row.id, athlete_id: athleteId, data, valor, unidade })
       .select()
       .single();
-    if (error || !novo) return "Não consegui salvar. Confira se o SQL foi rodado e tente de novo.";
+    if (error || !novo) return "Não consegui salvar. Tente de novo.";
     const entry = { ...(novo as HistoryEntry), valor: Number((novo as HistoryEntry).valor) };
-    setHistory((prev) => ({ ...prev, [row.id]: [...(prev[row.id] || []), entry].sort(cmpEntry) }));
+    const next = [...(history[row.id] || []), entry].sort(cmpEntry);
+    setHistory((prev) => ({ ...prev, [row.id]: next }));
+    await syncFields(row, next);
     return null;
   }
 
-  async function removeEntry(rowId: string, id: string) {
+  async function removeEntry(row: MovementRow, id: string) {
     if (!window.confirm("Apagar este teste?")) return;
     await supabase.from("movement_history").delete().eq("id", id);
-    setHistory((prev) => ({ ...prev, [rowId]: (prev[rowId] || []).filter((e) => e.id !== id) }));
+    const next = (history[row.id] || []).filter((e) => e.id !== id);
+    setHistory((prev) => ({ ...prev, [row.id]: next }));
+    await syncFields(row, next);
   }
 
   const HeaderRow = ({ label }: { label: string }) => (
@@ -334,7 +359,7 @@ export default function MovementTable({
       className="grid items-center gap-2 px-3 pt-3 pb-1.5 text-[10px] uppercase font-extrabold"
       style={{ gridTemplateColumns: "minmax(80px,1fr) 28px auto 16px", color: "#6c6c72", background: "#1f2024", borderBottom: "1px solid rgba(255,255,255,0.09)" }}
     >
-      <span>{label}</span><span /><span className="text-right">Atual</span><span />
+      <span>{label}</span><span /><span className="text-right">Último</span><span />
     </div>
   );
 
@@ -348,7 +373,7 @@ export default function MovementTable({
       open={openId === r.id}
       onToggle={() => setOpenId((prev) => (prev === r.id ? null : r.id))}
       onAdd={(data, valor, unidade) => addEntry(r, data, valor, unidade)}
-      onDelete={(id) => removeEntry(r.id, id)}
+      onDelete={(id) => removeEntry(r, id)}
       setRows={setRows}
       updateField={updateField}
       setVideoRow={setVideoRow}
@@ -429,8 +454,10 @@ function Row({
   updateField: (row: MovementRow, field: "movimento" | "start_val" | "atual" | "meta", value: string) => void;
   setVideoRow: (row: MovementRow) => void;
 }) {
-  const pct = progressPct(row.start_val, row.atual, row.meta);
-  const done = pct !== null && pct >= 100;
+  const [showAll, setShowAll] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const [editName, setEditName] = useState(false);
+  const [editMeta, setEditMeta] = useState(false);
 
   const fam = history.length ? familiaDe(history[history.length - 1].unidade) : null;
   const list = fam ? history.filter((e) => familiaDe(e.unidade) === fam) : [];
@@ -438,6 +465,27 @@ function Row({
   const lastInfo = last ? statusOf(list, list.length - 1) : null;
   const shown = last ? display(last) : null;
   const defaultUnit: Unidade = last ? last.unidade : DEFAULT_UNIT[categoria];
+
+  const metaVal = fam && row.meta ? parseMeta(row.meta, fam) : null;
+  let barPct: number | null = null;
+  let faltaTxt = "";
+  if (fam && last && metaVal && metaVal > 0) {
+    const cur = baseValue(last);
+    barPct = fam === "tempo" ? Math.min(100, (metaVal / cur) * 100) : Math.min(100, (cur / metaVal) * 100);
+    const falta = fam === "tempo" ? cur - metaVal : metaVal - cur;
+    if (falta <= 0) faltaTxt = "meta batida ✔";
+    else faltaTxt = fam === "tempo" ? `faltam ${fmtTempo(falta)}` : fam === "peso" ? `falta ${fmtNum(falta)} lb` : `faltam ${fmtNum(falta)}`;
+  } else if (!last) {
+    barPct = progressPct(row.start_val, row.atual, row.meta);
+  }
+  const done = barPct !== null && barPct >= 100;
+  const metaLabel = row.meta ? (fam === "peso" && /^\d+([.,]\d+)?$/.test(row.meta.trim()) ? `${row.meta} lb` : row.meta) : "";
+
+  const items = list.map((e, i) => ({ e, i })).reverse();
+  const visible = showAll ? items : items.slice(0, 3);
+  const bigParts = shown ? shown.main.split(" ") : [];
+  const bigNum = bigParts[0] || "";
+  const bigUnit = bigParts.slice(1).join(" ");
 
   return (
     <div style={{ borderTop: "1px solid rgba(255,255,255,0.09)" }}>
@@ -487,88 +535,130 @@ function Row({
       </div>
 
       {open && (
-        <div className="px-3 pb-3.5 pt-1" style={{ background: "#17181b" }}>
-          {editable && (
-            <input
-              value={row.movimento}
-              onChange={(e) => setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, movimento: e.target.value } : r)))}
-              onBlur={(e) => updateField(row, "movimento", e.target.value)}
-              className="w-full mb-2.5 font-bold"
-              style={{ ...fieldStyle, width: "100%" }}
-            />
-          )}
-
-          <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
-            {(["start_val", "atual", "meta"] as const).map((f) => (
-              <label key={f} className="block">
-                <span className="block text-[10px] uppercase font-extrabold mb-1 text-center" style={{ color: "#6c6c72" }}>
-                  {f === "start_val" ? "Start" : f === "atual" ? "Atual" : "Meta"}
-                </span>
+        <div className="px-3 pb-3.5 pt-1.5" style={{ background: "#17181b" }}>
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              {shown ? (
+                <>
+                  <div style={{ fontSize: 28, fontWeight: 700, lineHeight: 1.1, color: "#f2f2f0" }}>
+                    {bigNum}
+                    {bigUnit && <span style={{ fontSize: 15, fontWeight: 500, color: "#9a9a9f" }}> {bigUnit}</span>}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#6c6c72" }}>{shown.sub ? `${shown.sub} · ` : ""}último teste</div>
+                </>
+              ) : (
+                <div style={{ fontSize: 13, color: "#6c6c72" }}>Nenhum teste registrado ainda</div>
+              )}
+            </div>
+            <div className="text-right">
+              {editMeta && editable ? (
                 <input
-                  value={row[f] || ""}
-                  disabled={!editable}
-                  placeholder="—"
-                  onChange={(e) => setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, [f]: e.target.value } : r)))}
-                  onBlur={(e) => updateField(row, f, e.target.value)}
-                  className="text-center font-mono font-bold"
-                  style={{ ...fieldStyle, width: "100%" }}
+                  autoFocus
+                  defaultValue={row.meta || ""}
+                  placeholder={fam === "tempo" ? "3:45" : "415"}
+                  onBlur={(e) => {
+                    updateField(row, "meta", e.target.value);
+                    setEditMeta(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  }}
+                  style={{ ...fieldStyle, width: 90, textAlign: "center" }}
                 />
-              </label>
-            ))}
+              ) : row.meta ? (
+                <button onClick={() => editable && setEditMeta(true)} style={{ fontSize: 12, color: "#9a9a9f" }}>
+                  Meta {metaLabel}{editable ? " ✎" : ""}
+                </button>
+              ) : editable ? (
+                <button onClick={() => setEditMeta(true)} style={{ fontSize: 12, color: "#9a9a9f" }}>+ Definir meta</button>
+              ) : null}
+              {faltaTxt && !editMeta && <div style={{ fontSize: 11, color: "#6c6c72" }}>{faltaTxt}</div>}
+            </div>
           </div>
 
-          {pct !== null && (
-            <div className="flex items-center gap-1.5 mt-2.5">
-              <div className={`mark-bar flex-1 ${done ? "done" : ""}`}><i style={{ width: `${Math.max(pct, 2)}%` }} /></div>
-              {done ? (
-                <span style={{ color: "#22c55e", fontSize: 12 }}>✔</span>
-              ) : (
-                <span style={{ color: "#6c6c72", fontSize: 10.5, minWidth: 28, textAlign: "right" }}>{Math.round(pct)}%</span>
+          {barPct !== null && (
+            <div className="flex items-center gap-2 mt-2">
+              <div style={{ flex: 1, height: 6, background: "#2a2b30", borderRadius: 4, overflow: "hidden" }}>
+                <div style={{ width: `${Math.max(barPct, 2)}%`, height: "100%", background: done ? "#22c55e" : "#d4af37" }} />
+              </div>
+              <span style={{ color: "#6c6c72", fontSize: 10.5, minWidth: 28, textAlign: "right" }}>{Math.round(barPct)}%</span>
+            </div>
+          )}
+
+          <HistoryChart list={list} />
+          {list.length === 1 && (
+            <div className="text-[12px] mt-2" style={{ color: "#6c6c72" }}>Registre mais um teste para ver o gráfico.</div>
+          )}
+
+          {visible.length > 0 && (
+            <div className="mt-2">
+              {visible.map(({ e, i }) => {
+                const info = statusOf(list, i);
+                const d = display(e);
+                return (
+                  <div
+                    key={e.id}
+                    className="grid items-center gap-2 py-1.5 text-[13px]"
+                    style={{ gridTemplateColumns: "52px minmax(0,1fr) auto 20px", borderTop: "1px solid rgba(255,255,255,0.07)" }}
+                  >
+                    <span style={{ color: "#9a9a9f" }}>{fmtDataCurta(e.data)}</span>
+                    <span className="font-mono font-bold" style={{ color: "#f2f2f0" }}>
+                      {d.main}
+                      {d.sub && <span style={{ color: "#6c6c72", fontSize: 11, fontWeight: 400 }}> ({d.sub})</span>}
+                    </span>
+                    <Delta status={info.status} delta={info.delta} />
+                    {editable ? (
+                      <button onClick={() => onDelete(e.id)} title="Apagar teste" style={{ color: "#6c6c72", fontSize: 14 }}>✕</button>
+                    ) : (
+                      <span />
+                    )}
+                  </div>
+                );
+              })}
+              {items.length > 3 && (
+                <button
+                  onClick={() => setShowAll((v) => !v)}
+                  className="w-full text-left py-1.5 text-[12px]"
+                  style={{ color: "#9a9a9f", borderTop: "1px solid rgba(255,255,255,0.07)" }}
+                >
+                  {showAll ? "Mostrar menos ▴" : `Ver todos (${items.length}) ▾`}
+                </button>
               )}
             </div>
           )}
 
-          <div className="text-[10px] uppercase font-extrabold mt-4 mb-1.5" style={{ color: "#6c6c72" }}>Evolução</div>
-          <HistoryChart list={list} />
-          <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-[11px]" style={{ color: "#9a9a9f" }}>
-            <span><b style={{ color: COLORS.up }}>■</b> Melhorou</span>
-            <span><b style={{ color: COLORS.eq }}>■</b> Igual</span>
-            <span><b style={{ color: COLORS.down }}>■</b> Piorou</span>
-            <span><b style={{ color: COLORS.base }}>■</b> 1º teste</span>
-          </div>
+          {editable && (
+            <>
+              <button
+                onClick={() => setShowForm((v) => !v)}
+                className="w-full mt-2 py-2 rounded-lg text-xs font-bold"
+                style={{ border: "1.5px dashed rgba(255,255,255,0.16)", color: "#9a9a9f" }}
+              >
+                {showForm ? "Cancelar" : "+ Novo reteste"}
+              </button>
+              {showForm && <AddForm key={defaultUnit} defaultUnit={defaultUnit} onAdd={onAdd} onDone={() => setShowForm(false)} />}
 
-          <div className="text-[10px] uppercase font-extrabold mt-4 mb-1" style={{ color: "#6c6c72" }}>Histórico por data</div>
-          {list.length === 0 && (
-            <div className="text-[12px] py-2" style={{ color: "#6c6c72" }}>Nenhum teste registrado ainda.</div>
+              {editName ? (
+                <input
+                  autoFocus
+                  defaultValue={row.movimento}
+                  onBlur={(e) => {
+                    updateField(row, "movimento", e.target.value);
+                    setEditName(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                  }}
+                  className="w-full mt-3 font-bold"
+                  style={{ ...fieldStyle, width: "100%" }}
+                />
+              ) : (
+                <button onClick={() => setEditName(true)} className="mt-3 text-[11px]" style={{ color: "#6c6c72" }}>
+                  ✎ Editar nome do movimento
+                </button>
+              )}
+            </>
           )}
-          {list
-            .map((e, i) => ({ e, i }))
-            .reverse()
-            .map(({ e, i }) => {
-              const info = statusOf(list, i);
-              const d = display(e);
-              return (
-                <div
-                  key={e.id}
-                  className="grid items-center gap-2 py-1.5 text-[13px]"
-                  style={{ gridTemplateColumns: "58px minmax(0,1fr) auto 20px", borderTop: "1px solid rgba(255,255,255,0.07)" }}
-                >
-                  <span style={{ color: "#9a9a9f" }}>{fmtData(e.data)}</span>
-                  <span className="font-mono font-bold" style={{ color: "#f2f2f0" }}>
-                    {d.main}
-                    {d.sub && <span style={{ color: "#6c6c72", fontSize: 11, fontWeight: 400 }}> ({d.sub})</span>}
-                  </span>
-                  <Badge status={info.status} delta={info.delta} />
-                  {editable ? (
-                    <button onClick={() => onDelete(e.id)} title="Apagar teste" style={{ color: "#6c6c72", fontSize: 14 }}>✕</button>
-                  ) : (
-                    <span />
-                  )}
-                </div>
-              );
-            })}
-
-          {editable && <AddForm key={defaultUnit} defaultUnit={defaultUnit} onAdd={onAdd} />}
         </div>
       )}
     </div>
