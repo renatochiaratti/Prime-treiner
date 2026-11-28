@@ -11,6 +11,7 @@ import AulasEditor from "@/components/AulasEditor";
 import PagamentosTable from "@/components/PagamentosTable";
 import AvisoVencimento from "@/components/AvisoVencimento";
 import VideoModal from "@/components/VideoModal";
+import EvolucaoCorporal from "@/components/EvolucaoCorporal";
 
 const MOV_TABS = [
   { key: "levantamentos", label: "Levantamentos" },
@@ -19,7 +20,7 @@ const MOV_TABS = [
   { key: "benchmarks", label: "Benchmarks" },
 ] as const;
 type MovTabKey = (typeof MOV_TABS)[number]["key"];
-type Section = "objetivos" | "movimentos" | "aulas" | "extras" | "plano" | "fortalecimentos";
+type Section = "objetivos" | "movimentos" | "aulas" | "extras" | "plano" | "fortalecimentos" | "evolucao";
 type AuthState = "checking" | "form" | "ok";
 
 export default function AthletePublicPage({ params }: { params: { token: string } }) {
@@ -373,6 +374,18 @@ export default function AthletePublicPage({ params }: { params: { token: string 
           )}
           <div style={{ position: "relative", color: "#2dd4bf", fontWeight: 800, fontSize: 12.5 }}>Meu Plano</div>
         </button>
+
+        <button
+          onClick={() => setSection("evolucao")}
+          className="col-span-2 rounded-2xl flex items-center justify-center text-center px-3"
+          style={{
+            height: 64,
+            background: "#18191c",
+            border: `1.5px solid ${section === "evolucao" ? "rgba(56,189,248,0.6)" : "rgba(255,255,255,0.09)"}`,
+          }}
+        >
+          <div style={{ color: "#38bdf8", fontWeight: 800, fontSize: 14 }}>Evolução corporal</div>
+        </button>
       </div>
 
       <AvisoVencimento pagamentos={pagamentos} modo="aluno" />
@@ -499,6 +512,12 @@ export default function AthletePublicPage({ params }: { params: { token: string 
       {section === "plano" && (
         <div className="mb-4">
           <PagamentosTable initialPagamentos={pagamentos} cycleStart={athlete.cycle_start} cycleEnd={athlete.cycle_end} editable={false} />
+        </div>
+      )}
+
+      {section === "evolucao" && (
+        <div className="mb-4">
+          <EvolucaoCorporal athleteId={athlete.id} mode="athlete" />
         </div>
       )}
     </div>
