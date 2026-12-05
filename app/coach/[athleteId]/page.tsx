@@ -252,18 +252,14 @@ export default function AthleteEditorPage({ params }: { params: { athleteId: str
 
         <button
           onClick={() => setSection("testes")}
-          className="col-span-2 rounded-2xl flex flex-col items-center justify-center text-center px-3"
+          className="col-span-2 rounded-2xl flex items-center justify-center text-center px-3"
           style={{
-            height: 78,
+            height: 56,
             background: "#18191c",
             border: `1.5px solid ${section === "testes" ? "rgba(56,189,248,0.6)" : "rgba(255,255,255,0.09)"}`,
           }}
         >
-          <div style={{ color: "#38bdf8", fontWeight: 800, fontSize: 15, letterSpacing: 1 }}>TESTES</div>
-          <div className="flex items-center justify-between w-full mt-1.5" style={{ fontSize: 9.5, color: "#6c6c72" }}>
-            <span>Avaliação corporal</span>
-            <span>GPP (General Physical Preparation)</span>
-          </div>
+          <div style={{ color: "#38bdf8", fontWeight: 800, fontSize: 16, letterSpacing: 1.5 }}>TESTES</div>
         </button>
       </div>
 
@@ -368,69 +364,3 @@ export default function AthleteEditorPage({ params }: { params: { athleteId: str
                           className="px-2 py-2 rounded-md text-xs text-center flex-shrink-0"
                           style={{ ...inputStyle, width: 96 }}
                         />
-                        <input
-                          placeholder={`Movimento ${n}`}
-                          defaultValue={(f as any)[`ex${n}_mov`] || ""}
-                          onBlur={(e) => updateFortalecimentoField(f, `ex${n}_mov`, e.target.value)}
-                          className="flex-1 px-3 py-2 rounded-md text-sm"
-                          style={inputStyle}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setVideoAberto({ f, n })}
-                          title="Vídeo do movimento"
-                          className="flex-shrink-0 flex items-center justify-center rounded-md"
-                          style={{
-                            width: 36,
-                            height: 36,
-                            fontSize: 16,
-                            background: (f as any)[`ex${n}_video`] ? "rgba(34,197,94,0.14)" : "#1f2024",
-                            border: `1px solid ${(f as any)[`ex${n}_video`] ? "rgba(34,197,94,0.4)" : "rgba(255,255,255,0.16)"}`,
-                          }}
-                        >
-                          🎥
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-center gap-2">
-                        <span className="text-[11px] font-extrabold" style={{ color: "#9a9a9f" }}>REST</span>
-                        <input
-                          placeholder="0:00"
-                          defaultValue={(f as any)[`ex${n}_rest`] || ""}
-                          onBlur={(e) => updateFortalecimentoField(f, `ex${n}_rest`, e.target.value)}
-                          className="px-2 py-2 rounded-md text-xs text-center"
-                          style={{ ...inputStyle, width: 80 }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {videoAberto && (
-        <VideoModal
-          title={`${videoAberto.f.titulo} · Exercício ${videoAberto.n}`}
-          initialUrl={(videoAberto.f as any)[`ex${videoAberto.n}_video`] || ""}
-          editable
-          onClose={() => setVideoAberto(null)}
-          onSave={(url) => updateFortalecimentoField(videoAberto.f, `ex${videoAberto.n}_video`, url)}
-        />
-      )}
-
-      {section === "plano" && (
-        <div className="mb-4">
-          <PagamentosTable initialPagamentos={pagamentos} cycleStart={athlete.cycle_start} cycleEnd={athlete.cycle_end} editable onChange={setPagamentos} />
-        </div>
-      )}
-
-      {section === "testes" && (
-        <div className="mb-4">
-          <TestesTab athleteId={athlete.id} mode="coach" />
-        </div>
-      )}
-    </div>
-  );
-}
