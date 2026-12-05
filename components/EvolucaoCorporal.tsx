@@ -541,7 +541,7 @@ export default function EvolucaoCorporal({ athleteId, mode }: { athleteId: strin
     <div>
       <div className="flex items-center justify-between mb-3">
         <div>
-          <div className="font-bold text-[16px]" style={{ color: "#f2f2f0" }}>Evolução corporal</div>
+          <div className="font-bold text-[16px]" style={{ color: "#f2f2f0" }}>Avaliação corporal</div>
           <div className="text-[12px]" style={{ color: GRAY }}>
             {assess.length > 0 ? `${assess.length} avaliaç${assess.length === 1 ? "ão" : "ões"} · desde ${fmtData(assess[0].data)}` : "Nenhuma avaliação ainda"}
           </div>
