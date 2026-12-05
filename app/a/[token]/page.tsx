@@ -377,18 +377,14 @@ export default function AthletePublicPage({ params }: { params: { token: string 
 
         <button
           onClick={() => setSection("testes")}
-          className="col-span-2 rounded-2xl flex flex-col items-center justify-center text-center px-3"
+          className="col-span-2 rounded-2xl flex items-center justify-center text-center px-3"
           style={{
-            height: 78,
+            height: 56,
             background: "#18191c",
             border: `1.5px solid ${section === "testes" ? "rgba(56,189,248,0.6)" : "rgba(255,255,255,0.09)"}`,
           }}
         >
-          <div style={{ color: "#38bdf8", fontWeight: 800, fontSize: 15, letterSpacing: 1 }}>TESTES</div>
-          <div className="flex items-center justify-between w-full mt-1.5" style={{ fontSize: 9.5, color: "#6c6c72" }}>
-            <span>Avaliação corporal</span>
-            <span>GPP (General Physical Preparation)</span>
-          </div>
+          <div style={{ color: "#38bdf8", fontWeight: 800, fontSize: 16, letterSpacing: 1.5 }}>TESTES</div>
         </button>
       </div>
 
