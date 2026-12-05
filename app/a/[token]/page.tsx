@@ -11,7 +11,7 @@ import AulasEditor from "@/components/AulasEditor";
 import PagamentosTable from "@/components/PagamentosTable";
 import AvisoVencimento from "@/components/AvisoVencimento";
 import VideoModal from "@/components/VideoModal";
-import EvolucaoCorporal from "@/components/EvolucaoCorporal";
+import TestesTab from "@/components/TestesTab";
 
 const MOV_TABS = [
   { key: "levantamentos", label: "Levantamentos" },
@@ -20,7 +20,7 @@ const MOV_TABS = [
   { key: "benchmarks", label: "Benchmarks" },
 ] as const;
 type MovTabKey = (typeof MOV_TABS)[number]["key"];
-type Section = "objetivos" | "movimentos" | "aulas" | "extras" | "plano" | "fortalecimentos" | "evolucao";
+type Section = "objetivos" | "movimentos" | "aulas" | "extras" | "plano" | "fortalecimentos" | "testes";
 type AuthState = "checking" | "form" | "ok";
 
 export default function AthletePublicPage({ params }: { params: { token: string } }) {
@@ -376,15 +376,19 @@ export default function AthletePublicPage({ params }: { params: { token: string 
         </button>
 
         <button
-          onClick={() => setSection("evolucao")}
-          className="col-span-2 rounded-2xl flex items-center justify-center text-center px-3"
+          onClick={() => setSection("testes")}
+          className="col-span-2 rounded-2xl flex flex-col items-center justify-center text-center px-3"
           style={{
-            height: 64,
+            height: 78,
             background: "#18191c",
-            border: `1.5px solid ${section === "evolucao" ? "rgba(56,189,248,0.6)" : "rgba(255,255,255,0.09)"}`,
+            border: `1.5px solid ${section === "testes" ? "rgba(56,189,248,0.6)" : "rgba(255,255,255,0.09)"}`,
           }}
         >
-          <div style={{ color: "#38bdf8", fontWeight: 800, fontSize: 14 }}>Evolução corporal</div>
+          <div style={{ color: "#38bdf8", fontWeight: 800, fontSize: 15, letterSpacing: 1 }}>TESTES</div>
+          <div className="flex items-center justify-between w-full mt-1.5" style={{ fontSize: 9.5, color: "#6c6c72" }}>
+            <span>Avaliação corporal</span>
+            <span>GPP (General Physical Preparation)</span>
+          </div>
         </button>
       </div>
 
@@ -515,9 +519,9 @@ export default function AthletePublicPage({ params }: { params: { token: string 
         </div>
       )}
 
-      {section === "evolucao" && (
+      {section === "testes" && (
         <div className="mb-4">
-          <EvolucaoCorporal athleteId={athlete.id} mode="athlete" />
+          <TestesTab athleteId={athlete.id} mode="athlete" />
         </div>
       )}
     </div>
