@@ -48,6 +48,7 @@ export default function RcpExtrasPanel({
   const [extras, setExtras] = useState<RcpExtra[]>(initialExtras);
   const [checks, setChecks] = useState<RcpCheck[]>(initialChecks);
   const [selectedDia, setSelectedDia] = useState<string | null>(null);
+  const [extrasAberto, setExtrasAberto] = useState(false);
   const [fortalecimentos, setFortalecimentos] = useState<AthleteFortalecimento[]>([]);
   const [videoAberto, setVideoAberto] = useState<{ f: AthleteFortalecimento; n: number } | null>(null);
 
@@ -130,7 +131,7 @@ export default function RcpExtrasPanel({
           return (
             <button
               key={d.key}
-              onClick={() => setSelectedDia(d.key)}
+              onClick={() => { setSelectedDia(d.key); setExtrasAberto(false); }}
               className="relative rounded-xl overflow-hidden flex items-stretch"
               style={{
                 height: 52,
@@ -186,9 +187,31 @@ export default function RcpExtrasPanel({
           </div>
 
           <div className="card p-4">
-            <h3 className="font-extrabold text-[14px] mb-3" style={{ color: "#22c55e" }}>
-              {diaLabel} · Atividades extras
-            </h3>
+            <div className="flex items-center justify-between gap-2" style={{ marginBottom: extrasAberto ? 12 : 0 }}>
+              <h3 className="font-extrabold text-[14px]" style={{ color: "#22c55e" }}>
+                {diaLabel} · Atividades extras
+                {!extrasAberto && (!!extraSelecionado?.texto || fortDoDiaSelecionado.length > 0) && (
+                  <span style={{ color: "#6c6c72", fontWeight: 700, fontSize: 11 }}> · tem conteúdo</span>
+                )}
+              </h3>
+              <button
+                onClick={() => setExtrasAberto((v) => !v)}
+                title={extrasAberto ? "Fechar" : "Abrir atividades extras"}
+                className="flex-shrink-0 flex items-center justify-center rounded-full font-extrabold"
+                style={{
+                  width: 32,
+                  height: 32,
+                  fontSize: 18,
+                  background: extrasAberto ? "#22c55e" : "#18191c",
+                  color: extrasAberto ? "#052e12" : "#22c55e",
+                  border: "1px solid rgba(34,197,94,0.45)",
+                }}
+              >
+                {extrasAberto ? "×" : "+"}
+              </button>
+            </div>
+            {extrasAberto && (
+            <>
             {fortDoDiaSelecionado.map((f) => (
               <div key={f.id} className="mb-4 p-3 rounded-lg" style={{ background: "#101012", border: "1px solid rgba(249,115,22,0.35)" }}>
                 <h4 className="font-extrabold text-[13px] mb-1" style={{ color: "#f97316" }}>
@@ -246,6 +269,8 @@ export default function RcpExtrasPanel({
                 Nenhuma atividade extra registrada para este dia.
               </div>
             )}
+            </>
+            )}
             <div className="flex gap-4 justify-center text-[11px] font-bold mt-3">
               <span style={{ color: "#22c55e" }}>■ Feito</span>
               <span style={{ color: "#eab308" }}>■ Em espera</span>
@@ -260,7 +285,7 @@ export default function RcpExtrasPanel({
       )}
 
       <div className="mt-5">
-        <ProgramasPanel athleteId={athleteId} editable={editable} />
+        <ProgramasPanel athleteId={athleteId} editable={editable} dia={selectedDia} />
       </div>
 
       {videoAberto && (
