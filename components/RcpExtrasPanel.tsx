@@ -122,8 +122,6 @@ export default function RcpExtrasPanel({
 
   return (
     <div>
-      <ProgramasPanel athleteId={athleteId} editable={editable} />
-
       <div className="grid grid-cols-2 gap-2 mb-4">
         {DIAS.map((d) => {
           const hasText = !!getExtra(d.key)?.texto || !!getExtra(d.key)?.crossfit_texto || doDia(d.key).length > 0;
@@ -260,6 +258,10 @@ export default function RcpExtrasPanel({
           {editable ? "Clica em um dia da semana pra escrever." : "Toque em um dia da semana pra ver."}
         </div>
       )}
+
+      <div className="mt-5">
+        <ProgramasPanel athleteId={athleteId} editable={editable} />
+      </div>
 
       {videoAberto && (
         <VideoModal
