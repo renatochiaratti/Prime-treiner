@@ -8,6 +8,7 @@ import type { Athlete } from "@/lib/types";
 
 type AthleteG = Athlete & { grupo_trio?: string | null };
 type Group = { key: string; members: AthleteG[] };
+type Payload = { kind: "a"; id: string } | { kind: "g"; key: string };
 
 const MAX_GRUPO = 3;
 
@@ -24,7 +25,7 @@ export default function CoachDashboard() {
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
 
-  const [drag, setDrag] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<{ p: Payload; name: string; x: number; y: number } | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const athletesRef = useRef<AthleteG[]>([]);
   athletesRef.current = athletes;
@@ -148,11 +149,30 @@ export default function CoachDashboard() {
 
   // ---------- Arrastar e soltar ----------
 
-  function resolveTarget(raw: string | null, id: string): string | null {
+  function resolveTarget(raw: string | null, p: Payload): string | null {
     if (!raw) return null;
     const list = athletesRef.current;
+
+    if (p.kind === "g") {
+      if (!raw.startsWith("gplace:")) return null;
+      const key = raw.split(":")[2];
+      return key === p.key ? null : raw;
+    }
+
+    const id = p.id;
     const me = list.find((x) => x.id === id);
     if (!me) return null;
+
+    if (raw.startsWith("place:")) {
+      const parts = raw.split(":");
+      const t = list.find((x) => x.id === parts[2]);
+      if (!t || t.id === id) return null;
+      if (parts[3] === "1" && t.grupo_trio && me.grupo_trio !== t.grupo_trio) {
+        const count = list.filter((x) => x.grupo_trio === t.grupo_trio && x.id !== id).length;
+        if (count >= MAX_GRUPO) return null;
+      }
+      return raw;
+    }
 
     if (raw === "solo") return me.grupo_trio ? "solo" : null;
 
@@ -174,40 +194,133 @@ export default function CoachDashboard() {
     return "group:" + groupKey;
   }
 
-  function findTarget(x: number, y: number, id: string): string | null {
+  function findTarget(x: number, y: number, p: Payload): string | null {
     const el = document.elementFromPoint(x, y) as HTMLElement | null;
-    const zone = el ? (el.closest("[data-drop]") as HTMLElement | null) : null;
-    return resolveTarget(zone ? zone.getAttribute("data-drop") : null, id);
-  }
+    if (!el) return null;
 
-  async function moveTo(id: string, target: string) {
-    let key: string | null = null;
-    const ids = [id];
-    if (target.startsWith("group:")) {
-      key = target.slice(6);
-    } else if (target.startsWith("with:")) {
-      key = newGroupKey();
-      ids.push(target.slice(5));
+    if (p.kind === "g") {
+      const card = el.closest("[data-gcard]") as HTMLElement | null;
+      if (!card) return null;
+      const r = card.getBoundingClientRect();
+      const side = y < r.top + r.height / 2 ? "before" : "after";
+      return resolveTarget("gplace:" + side + ":" + card.getAttribute("data-gcard"), p);
     }
 
-    setAthletes((prev) => prev.map((x) => (ids.includes(x.id) ? { ...x, grupo_trio: key } : x)));
-    const { error } = await supabase.from("athletes").update({ grupo_trio: key }).in("id", ids);
-    if (error) {
-      alert("Não deu pra mover o aluno.\n\nErro: " + error.message);
+    const tile = el.closest("[data-tile]") as HTMLElement | null;
+    if (tile) {
+      const tid = tile.getAttribute("data-tile") || "";
+      const t = athletesRef.current.find((a) => a.id === tid);
+      if (t) {
+        const r = tile.getBoundingClientRect();
+        const f = (x - r.left) / r.width;
+        const grpSize = t.grupo_trio ? athletesRef.current.filter((a) => a.grupo_trio === t.grupo_trio).length : 0;
+        let raw: string;
+        if (grpSize >= 2) {
+          raw = (f < 0.5 ? "place:before:" : "place:after:") + tid + ":1";
+        } else if (f < 0.28) {
+          raw = "place:before:" + tid + ":0";
+        } else if (f > 0.72) {
+          raw = "place:after:" + tid + ":0";
+        } else {
+          raw = "with:" + tid;
+        }
+        return resolveTarget(raw, p);
+      }
+    }
+
+    const zone = el.closest("[data-drop]") as HTMLElement | null;
+    return resolveTarget(zone ? zone.getAttribute("data-drop") : null, p);
+  }
+
+  async function moveTo(p: Payload, target: string) {
+    const list = [...athletesRef.current].sort((a, b) => (a.position || 0) - (b.position || 0));
+    let order = list.map((x) => x.id);
+    const keyChanges = new Map<string, string | null>();
+
+    if (p.kind === "g") {
+      const tkey = target.split(":")[2];
+      const side = target.split(":")[1];
+      const mine = list.filter((x) => x.grupo_trio === p.key).map((x) => x.id);
+      order = order.filter((i) => mine.indexOf(i) === -1);
+      const tm = order.filter((i) => {
+        const a = list.find((x) => x.id === i);
+        return !!a && a.grupo_trio === tkey;
+      });
+      if (tm.length === 0) return;
+      const at = side === "before" ? order.indexOf(tm[0]) : order.indexOf(tm[tm.length - 1]) + 1;
+      order.splice(at, 0, ...mine);
+    } else {
+      const id = p.id;
+      if (target === "solo") {
+        keyChanges.set(id, null);
+      } else if (target.startsWith("group:")) {
+        keyChanges.set(id, target.slice(6));
+      } else if (target.startsWith("with:")) {
+        const k = newGroupKey();
+        keyChanges.set(id, k);
+        keyChanges.set(target.slice(5), k);
+      } else if (target.startsWith("place:")) {
+        const parts = target.split(":");
+        const side = parts[1];
+        const tid = parts[2];
+        const t = list.find((x) => x.id === tid);
+        if (!t) return;
+        keyChanges.set(id, parts[3] === "1" ? t.grupo_trio || null : null);
+        order = order.filter((i) => i !== id);
+        const at = order.indexOf(tid) + (side === "after" ? 1 : 0);
+        order.splice(at, 0, id);
+      }
+    }
+
+    const posById = new Map<string, number>();
+    order.forEach((id, i) => posById.set(id, i + 1));
+    const posChanged: { id: string; position: number }[] = [];
+    list.forEach((a) => {
+      const np = posById.get(a.id);
+      if (np !== undefined && (a.position || 0) !== np) posChanged.push({ id: a.id, position: np });
+    });
+
+    setAthletes((prev) =>
+      prev.map((x) => {
+        const np = posById.get(x.id);
+        const next: AthleteG = { ...x, position: np !== undefined ? np : x.position };
+        if (keyChanges.has(x.id)) next.grupo_trio = keyChanges.get(x.id) as string | null;
+        return next;
+      })
+    );
+
+    const byVal = new Map<string | null, string[]>();
+    keyChanges.forEach((val, id) => {
+      const l = byVal.get(val) || [];
+      l.push(id);
+      byVal.set(val, l);
+    });
+
+    const jobs: PromiseLike<any>[] = [];
+    byVal.forEach((ids, val) => {
+      jobs.push(supabase.from("athletes").update({ grupo_trio: val }).in("id", ids));
+    });
+    posChanged.forEach((c) => {
+      jobs.push(supabase.from("athletes").update({ position: c.position }).eq("id", c.id));
+    });
+    const results = await Promise.all(jobs);
+    const err = results.find((r: any) => r && r.error);
+    if (err && err.error) {
+      alert("Não deu pra mover.\n\nErro: " + err.error.message);
       await loadAthletes();
     }
   }
 
-  function startDrag(e: React.PointerEvent, a: AthleteG) {
+  function startDrag(e: React.PointerEvent, name: string, p: Payload) {
     e.preventDefault();
     e.stopPropagation();
-    setDrag({ id: a.id, name: a.name, x: e.clientX, y: e.clientY });
+    setDrag({ p, name, x: e.clientX, y: e.clientY });
     setHover(null);
     document.body.style.userSelect = "none";
 
     const move = (ev: PointerEvent) => {
       setDrag((d) => (d ? { ...d, x: ev.clientX, y: ev.clientY } : d));
-      setHover(findTarget(ev.clientX, ev.clientY, a.id));
+      setHover(findTarget(ev.clientX, ev.clientY, p));
       if (ev.clientY < 90) window.scrollBy(0, -14);
       else if (ev.clientY > window.innerHeight - 90) window.scrollBy(0, 14);
     };
@@ -216,10 +329,10 @@ export default function CoachDashboard() {
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
       document.body.style.userSelect = "";
-      const t = findTarget(ev.clientX, ev.clientY, a.id);
+      const t = findTarget(ev.clientX, ev.clientY, p);
       setDrag(null);
       setHover(null);
-      if (t) moveTo(a.id, t);
+      if (t) moveTo(p, t);
     };
     const cancel = () => {
       window.removeEventListener("pointermove", move);
@@ -273,20 +386,24 @@ export default function CoachDashboard() {
   }
 
   function renderTile(a: AthleteG) {
-    const isDragging = drag?.id === a.id;
+    const isDragging = !!drag && drag.p.kind === "a" && drag.p.id === a.id;
+    const hp = (hover || "").split(":");
+    const ind = hp[0] === "place" && hp[2] === a.id ? hp[1] : null;
     return (
       <div
         key={a.id}
+        data-tile={a.id}
         className="flex-1 min-w-0 rounded-xl px-1.5 py-2 text-center"
         style={{
           border: "1px solid rgba(255,255,255,0.09)",
           background: "rgba(255,255,255,0.02)",
           opacity: isDragging ? 0.35 : 1,
+          boxShadow: ind === "before" ? "-4px 0 0 #a3e635" : ind === "after" ? "4px 0 0 #a3e635" : "none",
         }}
       >
         <div className="flex items-center justify-between px-1 mb-1">
           <button
-            onPointerDown={(e) => startDrag(e, a)}
+            onPointerDown={(e) => startDrag(e, a.name, { kind: "a", id: a.id })}
             title="Segure e arraste"
             aria-label={`Arrastar ${a.name}`}
             className="leading-none px-1.5 py-1 rounded-md"
@@ -346,17 +463,35 @@ export default function CoachDashboard() {
     const dropKey = "group:" + g.key;
     const active = hover === dropKey;
     const vagas = Math.max(0, slots - g.members.length);
+    const label = g.members.length >= 3 ? "Trio" : "Dupla";
+    const gp = (hover || "").split(":");
+    const gind = gp[0] === "gplace" && gp[2] === g.key ? gp[1] : null;
     return (
       <div
         key={g.key}
         data-drop={dropKey}
-        className="rounded-2xl p-2 mb-3"
+        data-gcard={g.key}
+        className="rounded-2xl p-2 mb-4"
         style={{
           background: "#17171a",
           border: active ? "2px solid #a3e635" : "1px solid rgba(255,255,255,0.12)",
           transition: "border-color .12s",
+          boxShadow: gind === "before" ? "0 -5px 0 #a3e635" : gind === "after" ? "0 5px 0 #a3e635" : "none",
+          opacity: drag && drag.p.kind === "g" && drag.p.key === g.key ? 0.35 : 1,
         }}
       >
+        <div className="flex items-center mb-1.5 px-0.5">
+          <button
+            onPointerDown={(e) => startDrag(e, label, { kind: "g", key: g.key })}
+            title="Segure e arraste o grupo todo"
+            aria-label={`Arrastar ${label}`}
+            className="leading-none px-2 py-1 rounded-md flex items-center gap-1.5"
+            style={{ fontSize: 12, color: "#9a9a9f", cursor: "grab", touchAction: "none", background: "rgba(255,255,255,0.06)" }}
+          >
+            <span style={{ fontSize: 16 }}>⠿</span>
+            <span className="font-extrabold">{label}</span>
+          </button>
+        </div>
         <div className="flex gap-1.5">
           {g.members.map((m) => renderTile(m))}
           {Array.from({ length: vagas }).map((_, i) => (
@@ -439,7 +574,7 @@ export default function CoachDashboard() {
       </div>
 
       <div className="text-[11.5px] mb-1" style={{ color: "#6c6c72" }}>
-        Segure o ⠿ do aluno e arraste pra outro grupo. Solte em cima de um aluno sozinho pra formar uma dupla.
+        Segure o ⠿ do aluno e arraste. Solte no meio de outro aluno pra juntar, ou na beirada (linha verde) pra só mudar de lugar. Segure o ⠿ Trio/Dupla pra levar o grupo todo.
       </div>
 
       {athletes.length === 0 && (
