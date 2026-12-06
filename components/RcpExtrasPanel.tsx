@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import type { RcpExtra, RcpCheck, AthleteFortalecimento } from "@/lib/types";
 import VideoModal from "@/components/VideoModal";
+import ProgramasPanel from "@/components/ProgramasPanel";
 
 const DIAS = [
   { key: "seg", label: "Segunda" },
@@ -121,6 +122,8 @@ export default function RcpExtrasPanel({
 
   return (
     <div>
+      <ProgramasPanel athleteId={athleteId} editable={editable} />
+
       <div className="grid grid-cols-2 gap-2 mb-4">
         {DIAS.map((d) => {
           const hasText = !!getExtra(d.key)?.texto || !!getExtra(d.key)?.crossfit_texto || doDia(d.key).length > 0;
