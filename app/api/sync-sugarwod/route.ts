@@ -103,7 +103,8 @@ export async function GET(req: Request) {
   }
 
   const dry = u.searchParams.get("dry") === "1";
-  const incluirRascunho = u.searchParams.get("rascunho") === "1";
+  // Por padrão inclui rascunhos. Para pegar só os publicados: &rascunho=0
+  const incluirRascunho = u.searchParams.get("rascunho") !== "0";
   const trackId = u.searchParams.get("track") || process.env.SUGARWOD_TRACK_ID || null;
   const monday = parseStart(u.searchParams.get("start")) || defaultMonday();
 
