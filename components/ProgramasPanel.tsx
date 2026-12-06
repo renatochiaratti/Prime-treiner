@@ -21,6 +21,16 @@ const ESTACOES = [
   "wall balls",
 ];
 
+const DIAS_CURTOS = [
+  { key: "seg", label: "Seg" },
+  { key: "ter", label: "Ter" },
+  { key: "qua", label: "Qua" },
+  { key: "qui", label: "Qui" },
+  { key: "sex", label: "Sex" },
+  { key: "sab", label: "Sáb" },
+  { key: "dom", label: "Dom" },
+];
+
 type TipoLinha = "run" | "estacao" | "pausa" | "outro";
 
 const CORES: Record<TipoLinha, string> = {
@@ -55,6 +65,7 @@ type ProgramaAluno = {
   ativo: boolean;
   concluido: boolean;
   ultima_feita_em: string | null;
+  dias: string | null;
 };
 
 type Registro = {
@@ -128,7 +139,7 @@ function dataCurta(iso: string | null) {
   }
 }
 
-export default function ProgramasPanel({ athleteId, editable }: { athleteId: string; editable: boolean }) {
+export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId: string; editable: boolean; dia?: string | null }) {
   const [sessoes, setSessoes] = useState<Sessao[]>([]);
   const [meus, setMeus] = useState<ProgramaAluno[]>([]);
   const [registros, setRegistros] = useState<Registro[]>([]);
@@ -136,6 +147,9 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
   const [novoPrograma, setNovoPrograma] = useState("");
   const [novaSessao, setNovaSessao] = useState("");
   const [aviso, setAviso] = useState("");
+  const [mostrarFicha, setMostrarFicha] = useState(false);
+  const [mostrarAdd, setMostrarAdd] = useState(false);
+  const [diasNovo, setDiasNovo] = useState<string[]>([]);
   const [ficha, setFicha] = useState<Ficha>(FICHA_VAZIA);
   const [fichaMsg, setFichaMsg] = useState("");
   const [videoAberto, setVideoAberto] = useState<{ s: Sessao; n: number } | null>(null);
@@ -187,6 +201,28 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
     setTempos((prev) => ({ ...lidos, ...prev }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [carregado, meus.length]);
+
+  function diasDe(p: ProgramaAluno) {
+    return (p.dias || "").split(",").map((x) => x.trim()).filter(Boolean);
+  }
+
+  // Programa sem dia escolhido aparece em todos os dias; com dia escolhido, só nele
+  function noDia(p: ProgramaAluno) {
+    const d = diasDe(p);
+    if (d.length === 0) return true;
+    return !!dia && d.includes(dia);
+  }
+
+  async function alternarDia(p: ProgramaAluno, d: string) {
+    const atuais = diasDe(p);
+    const novos = atuais.includes(d) ? atuais.filter((x) => x !== d) : [...atuais, d];
+    const ordenados = DIAS_CURTOS.map((x) => x.key).filter((k) => novos.includes(k));
+    await salvar(p, { dias: ordenados.join(",") || null });
+  }
+
+  function alternarDiaNovo(d: string) {
+    setDiasNovo((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
+  }
 
   function chave(p: ProgramaAluno) {
     return `${p.id}:${p.sessao_atual}`;
@@ -317,7 +353,12 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
     }
     const { data, error } = await supabase
       .from("athlete_programas")
-      .insert({ athlete_id: athleteId, programa: novoPrograma, sessao_atual: Number(novaSessao) })
+      .insert({
+        athlete_id: athleteId,
+        programa: novoPrograma,
+        sessao_atual: Number(novaSessao),
+        dias: DIAS_CURTOS.map((x) => x.key).filter((k) => diasNovo.includes(k)).join(",") || null,
+      })
       .select()
       .single();
     if (error || !data) {
@@ -327,26 +368,61 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
     setMeus((prev) => [...prev, data as ProgramaAluno]);
     setNovoPrograma("");
     setNovaSessao("");
+    setDiasNovo([]);
     setAviso("✓ Programa iniciado");
+    setMostrarAdd(false);
   }
 
   if (!carregado) return null;
-  if (!editable && meus.length === 0) return null;
+  const visiveis = meus.filter(noDia);
+  if (!editable && visiveis.length === 0) return null;
 
   const inputStyle = { background: "#0d0d0d", border: "1.5px solid rgba(255,255,255,0.16)", color: "#f2f2f0" };
   const hoje = hojeLocal();
 
   return (
     <div className="mb-4">
-      <div className="text-[12.5px] font-extrabold mb-2" style={{ color: "#a78bfa" }}>
-        🏁 Programas
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="text-[12.5px] font-extrabold" style={{ color: "#a78bfa" }}>
+          🏁 Programas
+        </div>
+        {editable && (
+          <div className="flex gap-2">
+            <button
+              onClick={() => setMostrarFicha((v) => !v)}
+              className="px-3 py-1.5 rounded-full text-[12px] font-extrabold"
+              style={{
+                background: mostrarFicha ? "rgba(204,255,0,0.14)" : "#18191c",
+                color: "#ccff00",
+                border: "1px solid rgba(204,255,0,0.3)",
+              }}
+            >
+              📋 Ficha{ficha.objetivo ? ` · ${ficha.objetivo}` : ""}
+            </button>
+            <button
+              onClick={() => {
+                setMostrarAdd((v) => !v);
+                if (!mostrarAdd && dia) setDiasNovo([dia]);
+              }}
+              title="Iniciar programa"
+              className="flex items-center justify-center rounded-full font-extrabold"
+              style={{
+                width: 32,
+                height: 32,
+                fontSize: 18,
+                background: mostrarAdd ? "#a78bfa" : "#18191c",
+                color: mostrarAdd ? "#1a1030" : "#a78bfa",
+                border: "1px solid rgba(167,139,250,0.45)",
+              }}
+            >
+              {mostrarAdd ? "×" : "+"}
+            </button>
+          </div>
+        )}
       </div>
 
-      {editable && (
-        <details className="card p-4 mb-3" style={{ border: "1px solid rgba(204,255,0,0.25)" }}>
-          <summary className="cursor-pointer font-extrabold text-[14px]" style={{ color: "#ccff00" }}>
-            📋 Ficha do aluno{ficha.objetivo ? ` · ${ficha.objetivo}` : " · preencher"}
-          </summary>
+      {editable && mostrarFicha && (
+        <div className="card p-4 mb-3" style={{ border: "1px solid rgba(204,255,0,0.25)" }}>
           <div className="flex flex-col gap-3 mt-3">
             <div>
               <label className="text-[11px] font-bold block mb-1" style={{ color: "#9a9a9f" }}>Objetivo principal</label>
@@ -421,11 +497,11 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
               </div>
             )}
           </div>
-        </details>
+        </div>
       )}
 
       <div className="flex flex-col gap-3">
-        {meus.map((p) => {
+        {visiveis.map((p) => {
           const lista = sessoesDo(p.programa);
           const atual = lista.find((s) => s.nivel === p.sessao_atual);
           const posicao = lista.findIndex((s) => s.nivel === p.sessao_atual) + 1;
@@ -621,6 +697,33 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
               )}
 
               {editable && (
+                <div className="mt-3">
+                  <div className="text-[11px] font-bold mb-1" style={{ color: "#9a9a9f" }}>
+                    Dias que o aluno faz {p.programa} {diasDe(p).length === 0 ? "(nenhum escolhido: aparece em todos)" : ""}
+                  </div>
+                  <div className="flex gap-1">
+                    {DIAS_CURTOS.map((d) => {
+                      const on = diasDe(p).includes(d.key);
+                      return (
+                        <button
+                          key={d.key}
+                          onClick={() => alternarDia(p, d.key)}
+                          className="flex-1 py-1.5 rounded-md text-[11px] font-extrabold"
+                          style={{
+                            background: on ? "rgba(167,139,250,0.2)" : "#18191c",
+                            color: on ? "#a78bfa" : "#6c6c72",
+                            border: `1px solid ${on ? "rgba(167,139,250,0.5)" : "rgba(255,255,255,0.09)"}`,
+                          }}
+                        >
+                          {d.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {editable && (
                 <div className="flex gap-2 mt-3">
                   <button onClick={() => mover(p, -1)} className="flex-1 py-2 rounded-lg text-[12px] font-bold" style={{ background: "#18191c", color: "#9a9a9f", border: "1px solid rgba(255,255,255,0.09)" }}>
                     ‹ Voltar sessão
@@ -638,65 +741,5 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
         })}
       </div>
 
-      {editable && (
+      {editable && mostrarAdd && (
         <div className="card p-4 mt-3">
-          <h3 className="font-extrabold text-[14px] mb-3" style={{ color: "#a78bfa" }}>+ Iniciar programa</h3>
-          {nomesProgramas.length === 0 ? (
-            <div className="text-[12px]" style={{ color: "#6c6c72" }}>
-              Nenhum programa na biblioteca ainda. Crie na 🗂️ Biblioteca.
-            </div>
-          ) : (
-            <>
-              <div className="flex gap-2 mb-3">
-                <select
-                  value={novoPrograma}
-                  onChange={(e) => { setNovoPrograma(e.target.value); setNovaSessao(""); }}
-                  className="flex-1 px-2 py-2.5 rounded-lg text-sm font-bold"
-                  style={inputStyle}
-                >
-                  <option value="">Programa…</option>
-                  {nomesProgramas.map((n) => (
-                    <option key={n} value={n}>{n}</option>
-                  ))}
-                </select>
-                <select
-                  value={novaSessao}
-                  onChange={(e) => setNovaSessao(e.target.value)}
-                  className="flex-1 px-2 py-2.5 rounded-lg text-sm font-bold"
-                  style={inputStyle}
-                >
-                  <option value="">Começa em…</option>
-                  {sessoesDo(novoPrograma).map((s) => (
-                    <option key={s.id} value={String(s.nivel)}>Sessão {s.nivel}</option>
-                  ))}
-                </select>
-              </div>
-              <button
-                onClick={iniciar}
-                className="w-full py-3 rounded-lg font-extrabold text-sm"
-                style={{ background: "#a78bfa", color: "#1a1030", border: "none" }}
-              >
-                Iniciar programa
-              </button>
-            </>
-          )}
-          {aviso && (
-            <div className="text-[11px] font-bold mt-2" style={{ color: aviso.startsWith("✓") ? "#22c55e" : "#ef4444" }}>
-              {aviso}
-            </div>
-          )}
-        </div>
-      )}
-
-      {videoAberto && (
-        <VideoModal
-          title={`${videoAberto.s.titulo} · Linha ${videoAberto.n}`}
-          initialUrl={videoAberto.s[`ex${videoAberto.n}_video`] || ""}
-          editable={false}
-          onClose={() => setVideoAberto(null)}
-          onSave={() => {}}
-        />
-      )}
-    </div>
-  );
-}
