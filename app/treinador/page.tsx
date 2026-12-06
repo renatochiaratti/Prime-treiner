@@ -7,10 +7,27 @@ import type { TreinadorTemplate, TreinadorRcpBloco } from "@/lib/types";
 import VideoModal from "@/components/VideoModal";
 
 const SEMANAS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-const EMAGRECIMENTO_ITENS = ["Progressão 3x na semana", "Progressão 5x na semana"];
 const EX_SLOTS = [1, 2, 3, 4, 5, 6];
+const TIPOS = ["Mobilidade", "Fortalecimento"] as const;
+const SEM_CLASSIFICACAO = "__sem";
+const NIVEIS = [1, 2, 3, 4, 5];
+const ORDEM_REGIOES = [
+  "Ombro",
+  "Coluna torácica",
+  "Cotovelo (epicondilite)",
+  "Punho e antebraço",
+  "Quadril",
+  "Glúteo",
+  "Posterior e glúteo",
+  "Posterior de coxa",
+  "Joelho",
+  "Tornozelo",
+  "Core e lombar",
+  "Puxada (pull-up)",
+];
 
-type Secao = "rcp" | "fortalecimentos" | "emagrecimento";
+type Secao = "rcp" | "fortalecimentos";
+type Tpl = TreinadorTemplate & { tipo?: string | null; regiao?: string | null; nivel?: number | null };
 
 function normalizar(texto: string) {
   return (texto || "")
@@ -21,6 +38,11 @@ function normalizar(texto: string) {
     .trim();
 }
 
+function posicaoRegiao(nome: string) {
+  const i = ORDEM_REGIOES.indexOf(nome);
+  return i === -1 ? 999 : i;
+}
+
 export default function TreinadorPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
@@ -29,7 +51,9 @@ export default function TreinadorPage() {
   const [secao, setSecao] = useState<Secao>("rcp");
   const [grupo, setGrupo] = useState<"Superior" | "Inferior">("Superior");
   const [semana, setSemana] = useState(1);
-  const [novoFortalecimento, setNovoFortalecimento] = useState("");
+  const [tipo, setTipo] = useState<string>("Mobilidade");
+  const [regiao, setRegiao] = useState<string | null>(null);
+  const [novaRegiao, setNovaRegiao] = useState("");
   const [videoAberto, setVideoAberto] = useState<{ f: TreinadorTemplate; n: number } | null>(null);
   const [avisos, setAvisos] = useState<Record<string, { ok: boolean; texto: string }>>({});
 
@@ -49,48 +73,61 @@ export default function TreinadorPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function getTemplate(categoria: string, titulo: string) {
-    return templates.find((t) => t.categoria === categoria && t.titulo === titulo);
+  function setAviso(id: string, ok: boolean, texto: string) {
+    setAvisos((prev) => ({ ...prev, [id]: { ok, texto } }));
   }
 
-  async function saveTemplate(categoria: string, titulo: string, conteudo: string) {
-    const existing = getTemplate(categoria, titulo);
-    if (existing) {
-      setTemplates((prev) => prev.map((t) => (t.id === existing.id ? { ...t, conteudo } : t)));
-      await supabase.from("treinador_templates").update({ conteudo }).eq("id", existing.id);
-    } else {
-      const { data } = await supabase
-        .from("treinador_templates")
-        .insert({ categoria, titulo, conteudo, position: 0 })
-        .select()
-        .single();
-      if (data) setTemplates((prev) => [...prev, data as TreinadorTemplate]);
-    }
-  }
-
-  async function addFortalecimento() {
-    const titulo = novoFortalecimento.trim();
-    if (!titulo) return;
-    const fortalecimentos = templates.filter((t) => t.categoria === "fortalecimento");
-    const { data } = await supabase
+  async function criarTemplate(t: string, r: string, n: number) {
+    const regiaoTxt = r.trim();
+    if (!regiaoTxt) return;
+    const titulo = `${t} de ${regiaoTxt.charAt(0).toLowerCase() + regiaoTxt.slice(1)} · Nível ${n}`;
+    const total = templates.filter((x) => x.categoria === "fortalecimento").length;
+    const { data, error } = await supabase
       .from("treinador_templates")
-      .insert({ categoria: "fortalecimento", titulo, conteudo: "", position: fortalecimentos.length })
+      .insert({ categoria: "fortalecimento", titulo, conteudo: "", position: total, tipo: t, regiao: regiaoTxt, nivel: n })
       .select()
       .single();
+    if (error) {
+      window.alert("Não consegui criar: " + error.message);
+      return;
+    }
     if (data) setTemplates((prev) => [...prev, data as TreinadorTemplate]);
-    setNovoFortalecimento("");
+  }
+
+  async function addNivel() {
+    if (tipo === SEM_CLASSIFICACAO || !regiaoSel) return;
+    const doGrupo = fortalecimentos.filter((t) => t.tipo === tipo && t.regiao === regiaoSel);
+    const proximo = Math.max(0, ...doGrupo.map((t) => t.nivel || 0)) + 1;
+    await criarTemplate(tipo, regiaoSel, proximo);
+  }
+
+  async function addRegiao() {
+    const nome = novaRegiao.trim();
+    if (!nome || tipo === SEM_CLASSIFICACAO) return;
+    await criarTemplate(tipo, nome, 1);
+    setRegiao(nome);
+    setNovaRegiao("");
   }
 
   async function removeFortalecimento(id: string) {
-    const confirmado = window.confirm("Remover esse fortalecimento da lista? Ele também some do plano dos alunos.");
+    const confirmado = window.confirm("Remover esse nível da biblioteca? Ele também some do plano dos alunos.");
     if (!confirmado) return;
     await supabase.from("athlete_fortalecimentos").delete().eq("template_id", id);
     await supabase.from("treinador_templates").delete().eq("id", id);
     setTemplates((prev) => prev.filter((t) => t.id !== id));
   }
 
-  function setAviso(id: string, ok: boolean, texto: string) {
-    setAvisos((prev) => ({ ...prev, [id]: { ok, texto } }));
+  async function updateClassificacao(f: Tpl, campo: "tipo" | "regiao" | "nivel", valor: string) {
+    const v: string | number = campo === "nivel" ? Number(valor) : valor.trim();
+    if (campo === "regiao" && !v) return;
+    setTemplates((prev) => prev.map((t) => (t.id === f.id ? ({ ...t, [campo]: v } as any) : t)));
+    const { error } = await supabase.from("treinador_templates").update({ [campo]: v }).eq("id", f.id);
+    if (error) {
+      setAviso(f.id, false, "Erro ao salvar: " + error.message);
+      return;
+    }
+    if (campo === "tipo") setTipo(String(v));
+    if (campo === "regiao") setRegiao(String(v));
   }
 
   async function removerDosQueSairam(template: TreinadorTemplate, idsManter: string[]) {
@@ -210,8 +247,22 @@ export default function TreinadorPage() {
 
   const inputStyle = { background: "#0d0d0d", border: "1.5px solid rgba(255,255,255,0.16)", color: "#f2f2f0" };
   const smallInputStyle = { ...inputStyle, width: 90 };
-  const fortalecimentos = templates.filter((t) => t.categoria === "fortalecimento");
   const bloco = getRcpBloco(grupo, semana);
+
+  // ---- Biblioteca de fortalecimento / mobilidade (por tipo, região e nível)
+  const fortalecimentos = templates.filter((t) => t.categoria === "fortalecimento") as Tpl[];
+  const semClassificacao = fortalecimentos.filter((t) => !t.tipo || !t.regiao);
+  const doTipo = fortalecimentos.filter((t) => t.tipo === tipo);
+  const regioes = Array.from(new Set(doTipo.map((t) => t.regiao as string))).sort(
+    (a, b) => posicaoRegiao(a) - posicaoRegiao(b) || a.localeCompare(b, "pt-BR")
+  );
+  const todasRegioes = Array.from(new Set(fortalecimentos.map((t) => t.regiao).filter(Boolean) as string[])).sort(
+    (a, b) => posicaoRegiao(a) - posicaoRegiao(b) || a.localeCompare(b, "pt-BR")
+  );
+  const regiaoSel = tipo === SEM_CLASSIFICACAO ? null : regiao && regioes.includes(regiao) ? regiao : regioes[0] || null;
+  const niveisDaRegiao = (
+    tipo === SEM_CLASSIFICACAO ? semClassificacao : doTipo.filter((t) => t.regiao === regiaoSel)
+  ).sort((a, b) => (a.nivel || 0) - (b.nivel || 0) || (a.position || 0) - (b.position || 0));
 
   if (loading) {
     return <div className="app-shell flex items-center justify-center" style={{ minHeight: "100vh", color: "#9a9a9f" }}>Carregando...</div>;
@@ -221,6 +272,16 @@ export default function TreinadorPage() {
     const digits = raw.replace(/\D/g, "").slice(0, 4);
     if (digits.length <= 2) return digits;
     return `${digits.slice(0, digits.length - 2)}:${digits.slice(-2)}`;
+  }
+
+  function chipStyle(ativo: boolean, cor: "gold" | "blue") {
+    const base = cor === "gold" ? "212,175,55" : "59,130,246";
+    const texto = cor === "gold" ? "#d4af37" : "#3b82f6";
+    return {
+      background: ativo ? `rgba(${base},0.14)` : "#18191c",
+      color: ativo ? texto : "#9a9a9f",
+      border: `1px solid ${ativo ? `rgba(${base},0.35)` : "rgba(255,255,255,0.09)"}`,
+    };
   }
 
   function renderBlocoForca() {
@@ -302,17 +363,12 @@ export default function TreinadorPage() {
         {[
           { key: "rcp", label: "Protocolo RCP" },
           { key: "fortalecimentos", label: "Fortalecimento / Mobilidade" },
-          { key: "emagrecimento", label: "Emagrecimento" },
         ].map((t) => (
           <button
             key={t.key}
             onClick={() => setSecao(t.key as Secao)}
             className="flex-shrink-0 px-4 py-2.5 text-[13px] font-extrabold rounded-full"
-            style={{
-              background: secao === t.key ? "rgba(212,175,55,0.14)" : "#18191c",
-              color: secao === t.key ? "#d4af37" : "#9a9a9f",
-              border: `1px solid ${secao === t.key ? "rgba(212,175,55,0.35)" : "rgba(255,255,255,0.09)"}`,
-            }}
+            style={chipStyle(secao === t.key, "gold")}
           >
             {t.label}
           </button>
@@ -327,11 +383,7 @@ export default function TreinadorPage() {
                 key={g}
                 onClick={() => setGrupo(g)}
                 className="flex-1 py-2.5 rounded-lg text-[13px] font-extrabold"
-                style={{
-                  background: grupo === g ? "rgba(59,130,246,0.14)" : "#18191c",
-                  color: grupo === g ? "#3b82f6" : "#9a9a9f",
-                  border: `1px solid ${grupo === g ? "rgba(59,130,246,0.35)" : "rgba(255,255,255,0.09)"}`,
-                }}
+                style={chipStyle(grupo === g, "blue")}
               >
                 {g}
               </button>
@@ -344,11 +396,7 @@ export default function TreinadorPage() {
                 key={s}
                 onClick={() => setSemana(s)}
                 className="flex-shrink-0 px-4 py-2.5 rounded-lg text-[13px] font-extrabold"
-                style={{
-                  background: semana === s ? "rgba(212,175,55,0.14)" : "#18191c",
-                  color: semana === s ? "#d4af37" : "#9a9a9f",
-                  border: `1px solid ${semana === s ? "rgba(212,175,55,0.35)" : "rgba(255,255,255,0.09)"}`,
-                }}
+                style={chipStyle(semana === s, "gold")}
               >
                 Mês {s}
               </button>
@@ -368,46 +416,146 @@ export default function TreinadorPage() {
 
       {secao === "fortalecimentos" && (
         <div>
-          <div className="flex gap-2 mb-4">
-            <input
-              value={novoFortalecimento}
-              onChange={(e) => setNovoFortalecimento(e.target.value)}
-              placeholder="Nome do fortalecimento novo (ex: Ombro, Core, Posterior)"
-              className="flex-1 px-3 py-2.5 rounded-lg text-sm"
-              style={inputStyle}
-            />
-            <button
-              onClick={addFortalecimento}
-              className="px-4 rounded-lg font-extrabold text-sm"
-              style={{ background: "#d4af37", color: "#1a1400", border: "none" }}
-            >
-              + Adicionar
-            </button>
+          <div className="flex gap-2 mb-3">
+            {TIPOS.map((t) => (
+              <button
+                key={t}
+                onClick={() => { setTipo(t); setRegiao(null); }}
+                className="flex-1 py-2.5 rounded-lg text-[13px] font-extrabold"
+                style={chipStyle(tipo === t, "blue")}
+              >
+                {t}
+              </button>
+            ))}
+            {semClassificacao.length > 0 && (
+              <button
+                onClick={() => { setTipo(SEM_CLASSIFICACAO); setRegiao(null); }}
+                className="flex-shrink-0 px-3 py-2.5 rounded-lg text-[12px] font-extrabold"
+                style={chipStyle(tipo === SEM_CLASSIFICACAO, "gold")}
+              >
+                Sem classificação ({semClassificacao.length})
+              </button>
+            )}
           </div>
 
-          <div className="text-[11px] mb-4" style={{ color: "#6c6c72" }}>
-            Escreva o nome do(s) aluno(s) em cada fortalecimento (separados por vírgula) — só eles recebem essa cópia no plano deles.
-          </div>
-
-          {fortalecimentos.length === 0 && (
-            <div className="text-center text-sm py-8" style={{ color: "#6c6c72" }}>
-              Nenhum fortalecimento criado ainda. Adiciona o primeiro aí em cima.
+          {tipo !== SEM_CLASSIFICACAO && (
+            <div className="flex gap-2 mb-3 overflow-x-auto pb-0.5">
+              {regioes.map((r) => (
+                <button
+                  key={r}
+                  onClick={() => setRegiao(r)}
+                  className="flex-shrink-0 px-4 py-2.5 rounded-full text-[13px] font-extrabold"
+                  style={chipStyle(regiaoSel === r, "gold")}
+                >
+                  {r}
+                </button>
+              ))}
+              {regioes.length === 0 && (
+                <div className="text-[12px] py-2" style={{ color: "#6c6c72" }}>
+                  Nenhuma região em {tipo} ainda. Crie a primeira logo abaixo.
+                </div>
+              )}
             </div>
           )}
 
+          {tipo !== SEM_CLASSIFICACAO && (
+            <div className="flex gap-2 mb-4">
+              <input
+                value={novaRegiao}
+                onChange={(e) => setNovaRegiao(e.target.value)}
+                placeholder={`Nova região de ${tipo.toLowerCase()} (ex: Lombar, Cervical)`}
+                className="flex-1 px-3 py-2.5 rounded-lg text-sm"
+                style={inputStyle}
+              />
+              <button
+                onClick={addRegiao}
+                className="px-4 rounded-lg font-extrabold text-sm"
+                style={{ background: "#d4af37", color: "#1a1400", border: "none" }}
+              >
+                + Região
+              </button>
+            </div>
+          )}
+
+          <div className="text-[11px] mb-4" style={{ color: "#6c6c72" }}>
+            Cada região tem os níveis em sequência. Escreva o nome do(s) aluno(s) no nível dele (separados por vírgula) — só eles recebem essa cópia no plano deles.
+          </div>
+
+          {niveisDaRegiao.length === 0 && (
+            <div className="text-center text-sm py-8" style={{ color: "#6c6c72" }}>
+              Nada por aqui ainda.
+            </div>
+          )}
+
+          <datalist id="lista-regioes">
+            {todasRegioes.map((r) => (
+              <option key={r} value={r} />
+            ))}
+          </datalist>
+
           <div className="flex flex-col gap-3">
-            {fortalecimentos.map((f) => (
+            {niveisDaRegiao.map((f) => (
               <div key={f.id} className="card p-4">
-                <div className="flex items-center justify-between mb-3">
-                  <h3 className="font-extrabold text-[15px]" style={{ color: "#d4af37" }}>{f.titulo}</h3>
+                <div className="flex items-center justify-between mb-3 gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="flex-shrink-0 px-2.5 py-1 rounded-full text-[11px] font-extrabold"
+                      style={{ background: "rgba(212,175,55,0.14)", color: "#d4af37", border: "1px solid rgba(212,175,55,0.35)" }}
+                    >
+                      {f.nivel ? `Nível ${f.nivel}` : "Sem nível"}
+                    </span>
+                    <h3 className="font-extrabold text-[15px] truncate" style={{ color: "#d4af37" }}>{f.titulo}</h3>
+                  </div>
                   <button
                     onClick={() => removeFortalecimento(f.id)}
-                    className="text-[11px] font-bold"
+                    className="flex-shrink-0 text-[11px] font-bold"
                     style={{ color: "#ef4444" }}
                   >
                     🗑 Remover
                   </button>
                 </div>
+
+                <div className="flex gap-2 mb-3">
+                  <select
+                    value={f.tipo || ""}
+                    onChange={(e) => updateClassificacao(f, "tipo", e.target.value)}
+                    className="px-2 py-2 rounded-md text-xs font-bold"
+                    style={{ ...inputStyle, width: 120 }}
+                  >
+                    {!f.tipo && <option value="">Tipo…</option>}
+                    {TIPOS.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                  <input
+                    list="lista-regioes"
+                    key={`${f.id}-${f.regiao || ""}`}
+                    defaultValue={f.regiao || ""}
+                    placeholder="Região"
+                    onBlur={(e) => { if (e.target.value.trim() !== (f.regiao || "")) updateClassificacao(f, "regiao", e.target.value); }}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-md text-xs font-bold"
+                    style={inputStyle}
+                  />
+                  <select
+                    value={f.nivel || ""}
+                    onChange={(e) => updateClassificacao(f, "nivel", e.target.value)}
+                    className="px-2 py-2 rounded-md text-xs font-bold"
+                    style={{ ...inputStyle, width: 92 }}
+                  >
+                    {!f.nivel && <option value="">Nível…</option>}
+                    {NIVEIS.map((n) => (
+                      <option key={n} value={n}>Nível {n}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="text-[11px] font-bold block mb-1" style={{ color: "#9a9a9f" }}>Nome (o aluno vê)</label>
+                <input
+                  defaultValue={f.titulo || ""}
+                  onBlur={(e) => { if (e.target.value.trim() && e.target.value.trim() !== f.titulo) updateFortalecimentoField(f, "titulo", e.target.value.trim()); }}
+                  className="w-full px-3 py-2.5 rounded-lg text-sm mb-3"
+                  style={inputStyle}
+                />
 
                 <label className="text-[11px] font-bold block mb-1" style={{ color: "#f97316" }}>Alunos (nomes separados por vírgula)</label>
                 <input
@@ -426,7 +574,7 @@ export default function TreinadorPage() {
                 <input
                   defaultValue={f.descricao || ""}
                   onBlur={(e) => updateFortalecimentoField(f, "descricao", e.target.value)}
-                  placeholder="Sobre o que é esse fortalecimento..."
+                  placeholder="Sobre o que é esse nível..."
                   className="w-full px-3 py-2.5 rounded-lg text-sm mb-3"
                   style={inputStyle}
                 />
@@ -483,6 +631,16 @@ export default function TreinadorPage() {
               </div>
             ))}
           </div>
+
+          {tipo !== SEM_CLASSIFICACAO && regiaoSel && (
+            <button
+              onClick={addNivel}
+              className="w-full mt-4 py-3 rounded-lg font-extrabold text-sm"
+              style={{ background: "rgba(212,175,55,0.14)", color: "#d4af37", border: "1px dashed rgba(212,175,55,0.45)" }}
+            >
+              + Adicionar nível em {regiaoSel}
+            </button>
+          )}
         </div>
       )}
 
@@ -495,25 +653,6 @@ export default function TreinadorPage() {
           onSave={(url) => updateFortalecimentoField(videoAberto.f, `ex${videoAberto.n}_video`, url)}
         />
       )}
-
-      {secao === "emagrecimento" && (
-        <div className="flex flex-col gap-4">
-          {EMAGRECIMENTO_ITENS.map((titulo) => (
-            <div key={titulo} className="card p-4">
-              <h3 className="font-extrabold text-[14px] mb-3" style={{ color: "#d4af37" }}>{titulo}</h3>
-              <textarea
-                defaultValue={getTemplate("emagrecimento", titulo)?.conteudo || ""}
-                onBlur={(e) => saveTemplate("emagrecimento", titulo, e.target.value)}
-                rows={12}
-                placeholder={`Escreva aqui a estrutura pronta de ${titulo}...`}
-                className="w-full px-3 py-2.5 rounded-lg text-sm"
-                style={inputStyle}
-              />
-            </div>
-          ))}
-        </div>
-      )}
-
     </div>
   );
 }
