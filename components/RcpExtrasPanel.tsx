@@ -250,7 +250,17 @@ export default function RcpExtrasPanel({
                 </div>
               </div>
             ))}
-            {extraSelecionado?.texto ? (
+            {editable ? (
+              <textarea
+                key={`ex-${selectedDia}`}
+                defaultValue={extraSelecionado?.texto || ""}
+                onBlur={(e) => saveField(selectedDia, "texto", e.target.value)}
+                rows={10}
+                placeholder="Escreva aqui as atividades extras deste dia..."
+                className="w-full px-3 py-2.5 rounded-lg text-sm"
+                style={{ background: "#0d0d0d", border: "1.5px solid rgba(255,255,255,0.16)", color: "#f2f2f0" }}
+              />
+            ) : extraSelecionado?.texto ? (
               <div className="text-sm whitespace-pre-wrap" style={{ color: "#f2f2f0" }}>
                 {extraSelecionado.texto}
               </div>
