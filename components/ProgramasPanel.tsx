@@ -4,50 +4,22 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import VideoModal from "@/components/VideoModal";
 import FichaAluno from "@/components/FichaAluno";
+import {
+  DIAS_CURTOS,
+  CORES,
+  tipoLinha,
+  hojeLocal,
+  formatarTempo,
+  emSegundos,
+  formatarTotal,
+  dataCurta,
+} from "@/components/programasUtil";
 
 const EX_MAX = 16;
 const SLOTS = Array.from({ length: EX_MAX }, (_, i) => i + 1);
 
 // Programas em que o aluno anota o tempo de cada linha
 const PROGRAMAS_COM_TEMPO = ["Hyrox", "Corrida"];
-
-const ESTACOES = [
-  "skierg",
-  "sled push",
-  "sled pull",
-  "burpee broad jump",
-  "rowing",
-  "farmers carry",
-  "sandbag lunges",
-  "wall balls",
-];
-
-const DIAS_CURTOS = [
-  { key: "seg", label: "Seg" },
-  { key: "ter", label: "Ter" },
-  { key: "qua", label: "Qua" },
-  { key: "qui", label: "Qui" },
-  { key: "sex", label: "Sex" },
-  { key: "sab", label: "Sáb" },
-  { key: "dom", label: "Dom" },
-];
-
-type TipoLinha = "run" | "estacao" | "pausa" | "outro";
-
-const CORES: Record<TipoLinha, string> = {
-  run: "#3b82f6",
-  estacao: "#f97316",
-  pausa: "#6c6c72",
-  outro: "#a78bfa",
-};
-
-function tipoLinha(mov: string): TipoLinha {
-  const m = (mov || "").toLowerCase().trim();
-  if (m.startsWith("aquec") || m.startsWith("desaquec")) return "pausa";
-  if (m === "run" || m.startsWith("run ") || m.startsWith("corrida")) return "run";
-  if (ESTACOES.some((e) => m.startsWith(e))) return "estacao";
-  return "outro";
-}
 
 type Sessao = {
   id: string;
@@ -76,47 +48,6 @@ type Registro = {
   feito_em: string | null;
 };
 
-function hojeLocal() {
-  const d = new Date();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const dia = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${dia}`;
-}
-
-// "530" -> "5:30"
-function formatarTempo(raw: string) {
-  const d = raw.replace(/\D/g, "").slice(0, 5);
-  if (d.length <= 2) return d;
-  return `${d.slice(0, d.length - 2)}:${d.slice(-2)}`;
-}
-
-function emSegundos(t: string) {
-  if (!t) return 0;
-  if (!t.includes(":")) return Number(t) || 0;
-  const partes = t.split(":");
-  const s = Number(partes.pop()) || 0;
-  const m = Number(partes.pop()) || 0;
-  const h = Number(partes.pop()) || 0;
-  return h * 3600 + m * 60 + s;
-}
-
-function formatarTotal(seg: number) {
-  const h = Math.floor(seg / 3600);
-  const m = Math.floor((seg % 3600) / 60);
-  const s = seg % 60;
-  const dois = (x: number) => String(x).padStart(2, "0");
-  return h > 0 ? `${h}:${dois(m)}:${dois(s)}` : `${m}:${dois(s)}`;
-}
-
-function dataCurta(iso: string | null) {
-  if (!iso) return "";
-  try {
-    return new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-  } catch {
-    return "";
-  }
-}
-
 export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId: string; editable: boolean; dia?: string | null }) {
   const [sessoes, setSessoes] = useState<Sessao[]>([]);
   const [meus, setMeus] = useState<ProgramaAluno[]>([]);
@@ -127,6 +58,7 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
   const [aviso, setAviso] = useState("");
   const [mostrarFicha, setMostrarFicha] = useState(false);
   const [mostrarAdd, setMostrarAdd] = useState(false);
+  const [aberto, setAberto] = useState(false);
   const [diasNovo, setDiasNovo] = useState<string[]>([]);
   const [videoAberto, setVideoAberto] = useState<{ s: Sessao; n: number } | null>(null);
   // tempos digitados: { "<idDoPrograma>:<sessao>": { 0: total manual, 1: linha 1, 2: linha 2... } }
@@ -150,6 +82,13 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
       setCarregado(true);
     })();
   }, [athleteId]);
+
+  // Ao trocar de dia, o painel volta fechado
+  useEffect(() => {
+    setAberto(false);
+    setMostrarAdd(false);
+    setMostrarFicha(false);
+  }, [dia]);
 
   // Recupera os tempos que o aluno já tinha digitado (caso feche o app no meio do treino)
   useEffect(() => {
@@ -328,45 +267,62 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
   const hoje = hojeLocal();
 
   return (
-    <div className="mb-4">
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="text-[12.5px] font-extrabold" style={{ color: "#a78bfa" }}>
+    <div className="card p-4">
+      <div className="flex items-center justify-between gap-2" style={{ marginBottom: aberto ? 12 : 0 }}>
+        <div className="text-[14px] font-extrabold" style={{ color: "#a78bfa" }}>
           🏁 Programas
+          {!aberto && visiveis.length > 0 && (
+            <span style={{ color: "#6c6c72", fontWeight: 700, fontSize: 11 }}> · {visiveis.map((p) => p.programa).join(", ")}</span>
+          )}
         </div>
-        {editable && (
-          <div className="flex gap-2">
-            <button
-              onClick={() => setMostrarFicha((v) => !v)}
-              className="px-3 py-1.5 rounded-full text-[12px] font-extrabold"
-              style={{
-                background: mostrarFicha ? "rgba(204,255,0,0.14)" : "#18191c",
-                color: "#ccff00",
-                border: "1px solid rgba(204,255,0,0.3)",
-              }}
-            >
-              📋 Ficha
-            </button>
-            <button
-              onClick={() => {
-                setMostrarAdd((v) => !v);
-                if (!mostrarAdd && dia) setDiasNovo([dia]);
-              }}
-              title="Iniciar programa"
-              className="flex items-center justify-center rounded-full font-extrabold"
-              style={{
-                width: 32,
-                height: 32,
-                fontSize: 18,
-                background: mostrarAdd ? "#a78bfa" : "#18191c",
-                color: mostrarAdd ? "#1a1030" : "#a78bfa",
-                border: "1px solid rgba(167,139,250,0.45)",
-              }}
-            >
-              {mostrarAdd ? "×" : "+"}
-            </button>
-          </div>
-        )}
+        <button
+          onClick={() => setAberto((v) => !v)}
+          title={aberto ? "Fechar" : "Abrir programas"}
+          className="flex-shrink-0 flex items-center justify-center rounded-full font-extrabold"
+          style={{
+            width: 32,
+            height: 32,
+            fontSize: 18,
+            background: aberto ? "#a78bfa" : "#18191c",
+            color: aberto ? "#1a1030" : "#a78bfa",
+            border: "1px solid rgba(167,139,250,0.45)",
+          }}
+        >
+          {aberto ? "×" : "+"}
+        </button>
       </div>
+
+      {aberto && (
+        <div>
+      {editable && (
+        <div className="flex gap-2 justify-end mb-3">
+          <button
+            onClick={() => setMostrarFicha((v) => !v)}
+            className="px-3 py-1.5 rounded-full text-[12px] font-extrabold"
+            style={{
+              background: mostrarFicha ? "rgba(204,255,0,0.14)" : "#18191c",
+              color: "#ccff00",
+              border: "1px solid rgba(204,255,0,0.3)",
+            }}
+          >
+            📋 Ficha
+          </button>
+          <button
+            onClick={() => {
+              setMostrarAdd((v) => !v);
+              if (!mostrarAdd && dia) setDiasNovo([dia]);
+            }}
+            className="px-3 py-1.5 rounded-full text-[12px] font-extrabold"
+            style={{
+              background: mostrarAdd ? "#a78bfa" : "#18191c",
+              color: mostrarAdd ? "#1a1030" : "#a78bfa",
+              border: "1px solid rgba(167,139,250,0.45)",
+            }}
+          >
+            {mostrarAdd ? "× Fechar" : "+ Iniciar programa"}
+          </button>
+        </div>
+      )}
 
       {editable && mostrarFicha && <FichaAluno athleteId={athleteId} />}
 
@@ -678,6 +634,9 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
               {aviso}
             </div>
           )}
+        </div>
+      )}
+
         </div>
       )}
 
