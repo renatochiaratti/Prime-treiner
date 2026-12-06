@@ -4,7 +4,39 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import VideoModal from "@/components/VideoModal";
 
-const EX_SLOTS = [1, 2, 3, 4, 5, 6];
+const EX_MAX = 16;
+const SLOTS = Array.from({ length: EX_MAX }, (_, i) => i + 1);
+
+// Programas em que o aluno anota o tempo de cada linha
+const PROGRAMAS_COM_TEMPO = ["Hyrox", "Corrida"];
+
+const ESTACOES = [
+  "skierg",
+  "sled push",
+  "sled pull",
+  "burpee broad jump",
+  "rowing",
+  "farmers carry",
+  "sandbag lunges",
+  "wall balls",
+];
+
+type TipoLinha = "run" | "estacao" | "pausa" | "outro";
+
+const CORES: Record<TipoLinha, string> = {
+  run: "#3b82f6",
+  estacao: "#f97316",
+  pausa: "#6c6c72",
+  outro: "#a78bfa",
+};
+
+function tipoLinha(mov: string): TipoLinha {
+  const m = (mov || "").toLowerCase().trim();
+  if (m.startsWith("aquec") || m.startsWith("desaquec")) return "pausa";
+  if (m === "run" || m.startsWith("run ") || m.startsWith("corrida")) return "run";
+  if (ESTACOES.some((e) => m.startsWith(e))) return "estacao";
+  return "outro";
+}
 
 type Sessao = {
   id: string;
@@ -25,6 +57,13 @@ type ProgramaAluno = {
   ultima_feita_em: string | null;
 };
 
+type Registro = {
+  programa: string;
+  sessao: number;
+  tempo_total: string | null;
+  feito_em: string | null;
+};
+
 function hojeLocal() {
   const d = new Date();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -32,26 +71,91 @@ function hojeLocal() {
   return `${d.getFullYear()}-${m}-${dia}`;
 }
 
+// "530" -> "5:30"
+function formatarTempo(raw: string) {
+  const d = raw.replace(/\D/g, "").slice(0, 5);
+  if (d.length <= 2) return d;
+  return `${d.slice(0, d.length - 2)}:${d.slice(-2)}`;
+}
+
+function emSegundos(t: string) {
+  if (!t) return 0;
+  if (!t.includes(":")) return Number(t) || 0;
+  const partes = t.split(":");
+  const s = Number(partes.pop()) || 0;
+  const m = Number(partes.pop()) || 0;
+  const h = Number(partes.pop()) || 0;
+  return h * 3600 + m * 60 + s;
+}
+
+function formatarTotal(seg: number) {
+  const h = Math.floor(seg / 3600);
+  const m = Math.floor((seg % 3600) / 60);
+  const s = seg % 60;
+  const dois = (x: number) => String(x).padStart(2, "0");
+  return h > 0 ? `${h}:${dois(m)}:${dois(s)}` : `${m}:${dois(s)}`;
+}
+
+function dataCurta(iso: string | null) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 export default function ProgramasPanel({ athleteId, editable }: { athleteId: string; editable: boolean }) {
   const [sessoes, setSessoes] = useState<Sessao[]>([]);
   const [meus, setMeus] = useState<ProgramaAluno[]>([]);
+  const [registros, setRegistros] = useState<Registro[]>([]);
   const [carregado, setCarregado] = useState(false);
   const [novoPrograma, setNovoPrograma] = useState("");
   const [novaSessao, setNovaSessao] = useState("");
   const [aviso, setAviso] = useState("");
   const [videoAberto, setVideoAberto] = useState<{ s: Sessao; n: number } | null>(null);
+  // tempos digitados: { "<idDoPrograma>:<sessao>": { 0: total manual, 1: linha 1, 2: linha 2... } }
+  const [tempos, setTempos] = useState<Record<string, Record<number, string>>>({});
 
   useEffect(() => {
     (async () => {
-      const [{ data: tpl }, { data: prog }] = await Promise.all([
+      const [{ data: tpl }, { data: prog }, { data: regs }] = await Promise.all([
         supabase.from("treinador_templates").select("*").eq("categoria", "programa"),
         supabase.from("athlete_programas").select("*").eq("athlete_id", athleteId).eq("ativo", true).order("created_at"),
+        supabase
+          .from("programa_registros")
+          .select("programa, sessao, tempo_total, feito_em")
+          .eq("athlete_id", athleteId)
+          .order("feito_em", { ascending: false })
+          .limit(200),
       ]);
       setSessoes((tpl as Sessao[]) || []);
       setMeus((prog as ProgramaAluno[]) || []);
+      setRegistros((regs as Registro[]) || []);
       setCarregado(true);
     })();
   }, [athleteId]);
+
+  // Recupera os tempos que o aluno já tinha digitado (caso feche o app no meio do treino)
+  useEffect(() => {
+    if (!carregado) return;
+    const lidos: Record<string, Record<number, string>> = {};
+    meus.forEach((p) => {
+      const k = chave(p);
+      try {
+        const raw = window.localStorage.getItem(`prog-tempos-${k}`);
+        if (raw) lidos[k] = JSON.parse(raw);
+      } catch {
+        // sem problema
+      }
+    });
+    setTempos((prev) => ({ ...lidos, ...prev }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carregado, meus.length]);
+
+  function chave(p: ProgramaAluno) {
+    return `${p.id}:${p.sessao_atual}`;
+  }
 
   function sessoesDo(programa: string) {
     return sessoes
@@ -62,6 +166,24 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
   const nomesProgramas = Array.from(new Set(sessoes.map((s) => s.tipo).filter(Boolean) as string[])).sort((a, b) =>
     a.localeCompare(b, "pt-BR")
   );
+
+  function setTempo(p: ProgramaAluno, linha: number, valor: string) {
+    const k = chave(p);
+    const novo = { ...(tempos[k] || {}), [linha]: formatarTempo(valor) };
+    setTempos((prev) => ({ ...prev, [k]: novo }));
+    try {
+      window.localStorage.setItem(`prog-tempos-${k}`, JSON.stringify(novo));
+    } catch {
+      // sem problema
+    }
+  }
+
+  function somaLinhas(p: ProgramaAluno) {
+    const t = tempos[chave(p)] || {};
+    return Object.entries(t)
+      .filter(([n]) => Number(n) >= 1)
+      .reduce((acc, [, v]) => acc + emSegundos(v), 0);
+  }
 
   async function salvar(p: ProgramaAluno, campos: Partial<ProgramaAluno>) {
     setMeus((prev) => prev.map((x) => (x.id === p.id ? { ...x, ...campos } : x)));
@@ -74,7 +196,37 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
   async function marcarFeito(p: ProgramaAluno) {
     const lista = sessoesDo(p.programa);
     const proxima = lista.find((s) => (s.nivel || 0) > p.sessao_atual);
-    await supabase.from("programa_registros").insert({ athlete_id: athleteId, programa: p.programa, sessao: p.sessao_atual });
+
+    const k = chave(p);
+    const digitados = tempos[k] || {};
+    const linhas: Record<string, string> = {};
+    Object.entries(digitados).forEach(([n, v]) => {
+      if (Number(n) >= 1 && v) linhas[n] = v;
+    });
+    const soma = somaLinhas(p);
+    const total = soma > 0 ? formatarTotal(soma) : digitados[0] || "";
+
+    const completo = await supabase.from("programa_registros").insert({
+      athlete_id: athleteId,
+      programa: p.programa,
+      sessao: p.sessao_atual,
+      tempos: Object.keys(linhas).length > 0 ? linhas : null,
+      tempo_total: total || null,
+    });
+    if (completo.error) {
+      await supabase.from("programa_registros").insert({ athlete_id: athleteId, programa: p.programa, sessao: p.sessao_atual });
+    }
+    setRegistros((prev) => [
+      { programa: p.programa, sessao: p.sessao_atual, tempo_total: total || null, feito_em: new Date().toISOString() },
+      ...prev,
+    ]);
+
+    try {
+      window.localStorage.removeItem(`prog-tempos-${k}`);
+    } catch {
+      // sem problema
+    }
+
     if (proxima) {
       await salvar(p, { sessao_atual: proxima.nivel as number, ultima_feita_em: hojeLocal() });
     } else {
@@ -144,11 +296,18 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
           const total = lista.length;
           const feitoHoje = p.ultima_feita_em === hoje;
           const pct = total > 0 ? Math.round(((p.concluido ? total : posicao - 1) / total) * 100) : 0;
+          const comTempo = PROGRAMAS_COM_TEMPO.includes(p.programa);
+          const digitados = tempos[chave(p)] || {};
+          const soma = somaLinhas(p);
+          const historico = registros.filter((r) => r.programa === p.programa);
+          const linhasVisiveis = atual
+            ? SLOTS.filter((n) => atual[`ex${n}_mov`] || atual[`ex${n}_sr`])
+            : [];
 
           return (
             <div key={p.id} className="card p-4" style={{ border: "1px solid rgba(167,139,250,0.35)" }}>
               <div className="flex items-center justify-between gap-2 mb-2">
-                <h3 className="font-extrabold text-[15px]" style={{ color: "#a78bfa" }}>
+                <h3 className="font-extrabold text-[16px]" style={{ color: "#a78bfa" }}>
                   {p.programa}
                 </h3>
                 <span className="text-[11px] font-extrabold" style={{ color: "#9a9a9f" }}>
@@ -170,24 +329,83 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
                 </div>
               ) : (
                 <>
-                  <div className="font-extrabold text-[13px] mb-1" style={{ color: "#f2f2f0" }}>{atual.titulo}</div>
+                  <div className="font-extrabold text-[14px] mb-1" style={{ color: "#f2f2f0" }}>{atual.titulo}</div>
                   {atual.descricao && (
-                    <p className="text-xs mb-3" style={{ color: "#9a9a9f" }}>{atual.descricao}</p>
+                    <p className="text-xs mb-3" style={{ color: "#9a9a9f", lineHeight: 1.5 }}>{atual.descricao}</p>
                   )}
+
+                  {comTempo && (
+                    <div className="flex gap-3 mb-2 text-[10.5px] font-extrabold">
+                      <span style={{ color: CORES.run }}>■ Run</span>
+                      <span style={{ color: CORES.estacao }}>■ Estação</span>
+                      <span style={{ color: "#9a9a9f" }}>⏱ Anote o tempo de cada linha</span>
+                    </div>
+                  )}
+
                   <div className="flex flex-col gap-2 mb-3">
-                    {EX_SLOTS.filter((n) => atual[`ex${n}_mov`]).map((n) => (
-                      <div key={n} className="p-3 rounded-lg" style={{ background: "#101012", border: "1px solid rgba(255,255,255,0.08)" }}>
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-[11px] font-extrabold" style={{ color: "#a78bfa" }}>{atual[`ex${n}_sr`]}</span>
-                          <span className="text-sm font-semibold flex-1" style={{ color: "#f2f2f0" }}>{atual[`ex${n}_mov`]}</span>
+                    {linhasVisiveis.map((n, i) => {
+                      const mov = atual[`ex${n}_mov`] || "";
+                      const sr = atual[`ex${n}_sr`] || "";
+                      const rest = atual[`ex${n}_rest`] || "";
+                      const tipoL = tipoLinha(mov);
+                      const cor = CORES[tipoL];
+                      const rastreia = comTempo && tipoL !== "pausa";
+                      return (
+                        <div
+                          key={n}
+                          className="flex items-center gap-3 rounded-lg p-3"
+                          style={{
+                            background: "#101012",
+                            border: `1px solid ${cor}33`,
+                            borderLeft: `4px solid ${cor}`,
+                          }}
+                        >
+                          <div
+                            className="flex-shrink-0 flex items-center justify-center"
+                            style={{
+                              width: 26,
+                              height: 26,
+                              borderRadius: 13,
+                              background: `${cor}22`,
+                              color: cor,
+                              fontSize: 12,
+                              fontWeight: 800,
+                            }}
+                          >
+                            {i + 1}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="font-extrabold leading-tight" style={{ color: "#f2f2f0", fontSize: 18 }}>
+                              {sr}
+                            </div>
+                            <div className="text-[12.5px] font-bold" style={{ color: cor }}>
+                              {mov}
+                            </div>
+                            {rest && (
+                              <div className="text-[11px]" style={{ color: "#9a9a9f" }}>
+                                Descanso {rest}
+                              </div>
+                            )}
+                          </div>
+                          {rastreia && (
+                            <input
+                              inputMode="numeric"
+                              placeholder="0:00"
+                              value={digitados[n] || ""}
+                              onChange={(e) => setTempo(p, n, e.target.value)}
+                              title="Seu tempo (minutos:segundos)"
+                              className="flex-shrink-0 rounded-md text-center font-extrabold"
+                              style={{ ...inputStyle, width: 70, height: 36, fontSize: 14, color: "#ccff00" }}
+                            />
+                          )}
                           <button
                             type="button"
                             onClick={() => setVideoAberto({ s: atual, n })}
                             title="Ver vídeo"
                             className="flex-shrink-0 flex items-center justify-center rounded-md"
                             style={{
-                              width: 32,
-                              height: 32,
+                              width: 34,
+                              height: 34,
                               fontSize: 15,
                               background: atual[`ex${n}_video`] ? "rgba(34,197,94,0.14)" : "#1f2024",
                               border: `1px solid ${atual[`ex${n}_video`] ? "rgba(34,197,94,0.4)" : "rgba(255,255,255,0.16)"}`,
@@ -196,12 +414,35 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
                             🎥
                           </button>
                         </div>
-                        {atual[`ex${n}_rest`] && (
-                          <div className="text-[11px]" style={{ color: "#9a9a9f" }}>REST {atual[`ex${n}_rest`]}</div>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
+
+                  {comTempo && (
+                    <div
+                      className="flex items-center justify-between rounded-lg p-3 mb-3"
+                      style={{ background: "rgba(204,255,0,0.06)", border: "1px solid rgba(204,255,0,0.25)" }}
+                    >
+                      <span className="text-[12.5px] font-extrabold" style={{ color: "#ccff00" }}>
+                        ⏱ Tempo total
+                      </span>
+                      {soma > 0 ? (
+                        <span className="font-extrabold" style={{ color: "#ccff00", fontSize: 20 }}>
+                          {formatarTotal(soma)}
+                        </span>
+                      ) : (
+                        <input
+                          inputMode="numeric"
+                          placeholder="0:00"
+                          value={digitados[0] || ""}
+                          onChange={(e) => setTempo(p, 0, e.target.value)}
+                          title="Se preferir, digite só o tempo total"
+                          className="rounded-md text-center font-extrabold"
+                          style={{ ...inputStyle, width: 90, height: 36, fontSize: 14, color: "#ccff00" }}
+                        />
+                      )}
+                    </div>
+                  )}
 
                   {feitoHoje ? (
                     <div className="text-[12px] font-bold text-center py-2" style={{ color: "#22c55e" }}>
@@ -217,6 +458,30 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
                     </button>
                   )}
                 </>
+              )}
+
+              {historico.length > 0 && (
+                <details className="mt-3">
+                  <summary className="text-[12px] font-extrabold cursor-pointer" style={{ color: "#9a9a9f" }}>
+                    📈 Histórico ({historico.length})
+                  </summary>
+                  <div className="flex flex-col gap-1 mt-2">
+                    {historico.slice(0, 12).map((r, i) => (
+                      <div
+                        key={i}
+                        className="flex items-center justify-between text-[12px] px-3 py-2 rounded-md"
+                        style={{ background: "#101012", color: "#f2f2f0" }}
+                      >
+                        <span>
+                          Sessão {r.sessao} <span style={{ color: "#6c6c72" }}>· {dataCurta(r.feito_em)}</span>
+                        </span>
+                        <span className="font-extrabold" style={{ color: r.tempo_total ? "#ccff00" : "#6c6c72" }}>
+                          {r.tempo_total ? `⏱ ${r.tempo_total}` : "✓"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
               )}
 
               {editable && (
@@ -242,7 +507,7 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
           <h3 className="font-extrabold text-[14px] mb-3" style={{ color: "#a78bfa" }}>+ Iniciar programa</h3>
           {nomesProgramas.length === 0 ? (
             <div className="text-[12px]" style={{ color: "#6c6c72" }}>
-              Nenhum programa na biblioteca ainda. Crie na aba Programas da 🗂️ Biblioteca.
+              Nenhum programa na biblioteca ainda. Crie na 🗂️ Biblioteca.
             </div>
           ) : (
             <>
@@ -289,7 +554,7 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
 
       {videoAberto && (
         <VideoModal
-          title={`${videoAberto.s.titulo} · Exercício ${videoAberto.n}`}
+          title={`${videoAberto.s.titulo} · Linha ${videoAberto.n}`}
           initialUrl={videoAberto.s[`ex${videoAberto.n}_video`] || ""}
           editable={false}
           onClose={() => setVideoAberto(null)}
