@@ -1,19 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { buildSeedMovementRows } from "@/lib/movementLibrary";
 import type { Athlete } from "@/lib/types";
 
+type AthleteG = Athlete & { grupo_trio?: string | null };
+type Group = { key: string; members: AthleteG[] };
+
+const MAX_GRUPO = 3;
+
+function newGroupKey() {
+  return "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
 export default function CoachDashboard() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [athletes, setAthletes] = useState<Athlete[]>([]);
+  const [athletes, setAthletes] = useState<AthleteG[]>([]);
   const [showNew, setShowNew] = useState(false);
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
+
+  const [drag, setDrag] = useState<{ id: string; name: string; x: number; y: number } | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const athletesRef = useRef<AthleteG[]>([]);
+  athletesRef.current = athletes;
 
   useEffect(() => {
     load();
@@ -43,7 +57,7 @@ export default function CoachDashboard() {
       .select("*")
       .order("position", { ascending: true });
     if (error) throw error;
-    setAthletes((data as Athlete[]) || []);
+    setAthletes((data as AthleteG[]) || []);
   }
 
   async function handleCreateAthlete() {
@@ -88,38 +102,21 @@ export default function CoachDashboard() {
     router.push(`/coach/${athlete.id}`);
   }
 
-  async function toggleCrossfit(a: Athlete, e: React.MouseEvent) {
+  async function toggleCrossfit(a: AthleteG, e: React.MouseEvent) {
     e.stopPropagation();
     const novo = !a.crossfit_ativo;
     setAthletes((prev) => prev.map((x) => (x.id === a.id ? { ...x, crossfit_ativo: novo } : x)));
     await supabase.from("athletes").update({ crossfit_ativo: novo }).eq("id", a.id);
   }
 
-  async function toggleRcpAtivo(a: Athlete, e: React.MouseEvent) {
+  async function toggleRcpAtivo(a: AthleteG, e: React.MouseEvent) {
     e.stopPropagation();
     const novo = !a.rcp_ativo;
     setAthletes((prev) => prev.map((x) => (x.id === a.id ? { ...x, rcp_ativo: novo } : x)));
     await supabase.from("athletes").update({ rcp_ativo: novo }).eq("id", a.id);
   }
 
-  async function moveAthlete(index: number, direction: -1 | 1) {
-    const newIndex = index + direction;
-    if (newIndex < 0 || newIndex >= athletes.length) return;
-    const a = athletes[index];
-    const b = athletes[newIndex];
-    const posA = a.position;
-    const posB = b.position;
-
-    const newList = [...athletes];
-    newList[index] = { ...b, position: posA };
-    newList[newIndex] = { ...a, position: posB };
-    setAthletes(newList);
-
-    await supabase.from("athletes").update({ position: posB }).eq("id", a.id);
-    await supabase.from("athletes").update({ position: posA }).eq("id", b.id);
-  }
-
-  async function handleDeleteAthlete(a: Athlete, e: React.MouseEvent) {
+  async function handleDeleteAthlete(a: AthleteG, e: React.MouseEvent) {
     e.stopPropagation();
     const confirmado = window.confirm(
       `Tem certeza que quer apagar o perfil de "${a.name}"?\n\nIsso remove TODOS os dados dele (treinos, pagamentos, mensagens, RCP, etc.) e não pode ser desfeito.`
@@ -149,6 +146,113 @@ export default function CoachDashboard() {
     router.replace("/");
   }
 
+  // ---------- Arrastar e soltar ----------
+
+  function resolveTarget(raw: string | null, id: string): string | null {
+    if (!raw) return null;
+    const list = athletesRef.current;
+    const me = list.find((x) => x.id === id);
+    if (!me) return null;
+
+    if (raw === "solo") return me.grupo_trio ? "solo" : null;
+
+    let groupKey: string | null = null;
+    if (raw.startsWith("group:")) {
+      groupKey = raw.slice(6);
+    } else if (raw.startsWith("with:")) {
+      const other = list.find((x) => x.id === raw.slice(5));
+      if (!other || other.id === id) return null;
+      if (!other.grupo_trio) return raw;
+      groupKey = other.grupo_trio;
+    } else {
+      return null;
+    }
+
+    if (me.grupo_trio === groupKey) return null;
+    const count = list.filter((x) => x.grupo_trio === groupKey && x.id !== id).length;
+    if (count >= MAX_GRUPO) return null;
+    return "group:" + groupKey;
+  }
+
+  function findTarget(x: number, y: number, id: string): string | null {
+    const el = document.elementFromPoint(x, y) as HTMLElement | null;
+    const zone = el ? (el.closest("[data-drop]") as HTMLElement | null) : null;
+    return resolveTarget(zone ? zone.getAttribute("data-drop") : null, id);
+  }
+
+  async function moveTo(id: string, target: string) {
+    let key: string | null = null;
+    const ids = [id];
+    if (target.startsWith("group:")) {
+      key = target.slice(6);
+    } else if (target.startsWith("with:")) {
+      key = newGroupKey();
+      ids.push(target.slice(5));
+    }
+
+    setAthletes((prev) => prev.map((x) => (ids.includes(x.id) ? { ...x, grupo_trio: key } : x)));
+    const { error } = await supabase.from("athletes").update({ grupo_trio: key }).in("id", ids);
+    if (error) {
+      alert("Não deu pra mover o aluno.\n\nErro: " + error.message);
+      await loadAthletes();
+    }
+  }
+
+  function startDrag(e: React.PointerEvent, a: AthleteG) {
+    e.preventDefault();
+    e.stopPropagation();
+    setDrag({ id: a.id, name: a.name, x: e.clientX, y: e.clientY });
+    setHover(null);
+    document.body.style.userSelect = "none";
+
+    const move = (ev: PointerEvent) => {
+      setDrag((d) => (d ? { ...d, x: ev.clientX, y: ev.clientY } : d));
+      setHover(findTarget(ev.clientX, ev.clientY, a.id));
+      if (ev.clientY < 90) window.scrollBy(0, -14);
+      else if (ev.clientY > window.innerHeight - 90) window.scrollBy(0, 14);
+    };
+    const up = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      document.body.style.userSelect = "";
+      const t = findTarget(ev.clientX, ev.clientY, a.id);
+      setDrag(null);
+      setHover(null);
+      if (t) moveTo(a.id, t);
+    };
+    const cancel = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      document.body.style.userSelect = "";
+      setDrag(null);
+      setHover(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+  }
+
+  // ---------- Agrupamento ----------
+
+  const sorted = [...athletes].sort((a, b) => (a.position || 0) - (b.position || 0));
+  const byKey = new Map<string, AthleteG[]>();
+  sorted.forEach((a) => {
+    if (a.grupo_trio) {
+      const l = byKey.get(a.grupo_trio) || [];
+      l.push(a);
+      byKey.set(a.grupo_trio, l);
+    }
+  });
+  const trios: Group[] = [];
+  const duplas: Group[] = [];
+  byKey.forEach((members, key) => {
+    if (members.length >= 3) trios.push({ key, members });
+    else if (members.length === 2) duplas.push({ key, members });
+  });
+  const solos = sorted.filter((a) => !a.grupo_trio || (byKey.get(a.grupo_trio) || []).length < 2);
+
   if (loading) {
     return (
       <div className="app-shell flex items-center justify-center" style={{ minHeight: "100vh", color: "#9a9a9f" }}>
@@ -168,9 +272,133 @@ export default function CoachDashboard() {
     );
   }
 
+  function renderTile(a: AthleteG) {
+    const isDragging = drag?.id === a.id;
+    return (
+      <div
+        key={a.id}
+        className="flex-1 min-w-0 rounded-xl px-1.5 py-2 text-center"
+        style={{
+          border: "1px solid rgba(255,255,255,0.09)",
+          background: "rgba(255,255,255,0.02)",
+          opacity: isDragging ? 0.35 : 1,
+        }}
+      >
+        <div className="flex items-center justify-between px-1 mb-1">
+          <button
+            onPointerDown={(e) => startDrag(e, a)}
+            title="Segure e arraste"
+            aria-label={`Arrastar ${a.name}`}
+            className="leading-none px-1.5 py-1 rounded-md"
+            style={{ fontSize: 16, color: "#9a9a9f", cursor: "grab", touchAction: "none", background: "rgba(255,255,255,0.06)" }}
+          >
+            ⠿
+          </button>
+          <button
+            onClick={(e) => handleDeleteAthlete(a, e)}
+            title="Remover aluno"
+            className="leading-none px-1 py-1"
+            style={{ fontSize: 13, color: "#ef4444" }}
+          >
+            🗑
+          </button>
+        </div>
+
+        <div onClick={() => router.push(`/coach/${a.id}`)} className="cursor-pointer">
+          <div
+            className="rounded-full flex items-center justify-center font-extrabold mx-auto mb-1"
+            style={{ width: 36, height: 36, fontSize: 13, background: "linear-gradient(135deg,#d4af37,#22c55e)", color: "#0d0d0d" }}
+          >
+            {initials(a.name)}
+          </div>
+          <div className="font-bold text-[13.5px] text-white truncate px-1">{a.name}</div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-center gap-1 mt-1.5">
+          <button
+            onClick={(e) => toggleCrossfit(a, e)}
+            className="px-1.5 py-1 rounded-md text-[10px] font-extrabold"
+            style={{
+              background: a.crossfit_ativo ? "rgba(59,130,246,0.18)" : "transparent",
+              color: a.crossfit_ativo ? "#3b82f6" : "#6c6c72",
+              border: `1.5px solid ${a.crossfit_ativo ? "rgba(59,130,246,0.5)" : "rgba(255,255,255,0.16)"}`,
+            }}
+          >
+            CrossFit
+          </button>
+          <button
+            onClick={(e) => toggleRcpAtivo(a, e)}
+            className="px-1.5 py-1 rounded-md text-[10px] font-extrabold"
+            style={{
+              background: a.rcp_ativo ? "rgba(34,197,94,0.18)" : "transparent",
+              color: a.rcp_ativo ? "#22c55e" : "#6c6c72",
+              border: `1.5px solid ${a.rcp_ativo ? "rgba(34,197,94,0.5)" : "rgba(255,255,255,0.16)"}`,
+            }}
+          >
+            RCP
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderGroup(g: Group, slots: number) {
+    const dropKey = "group:" + g.key;
+    const active = hover === dropKey;
+    const vagas = Math.max(0, slots - g.members.length);
+    return (
+      <div
+        key={g.key}
+        data-drop={dropKey}
+        className="rounded-2xl p-2 mb-3"
+        style={{
+          background: "#17171a",
+          border: active ? "2px solid #a3e635" : "1px solid rgba(255,255,255,0.12)",
+          transition: "border-color .12s",
+        }}
+      >
+        <div className="flex gap-1.5">
+          {g.members.map((m) => renderTile(m))}
+          {Array.from({ length: vagas }).map((_, i) => (
+            <div
+              key={"vaga" + i}
+              className="flex-1 min-w-0 rounded-xl flex flex-col items-center justify-center"
+              style={{
+                border: `1.5px dashed ${active ? "#a3e635" : "rgba(255,255,255,0.18)"}`,
+                color: active ? "#a3e635" : "#6c6c72",
+                minHeight: 120,
+              }}
+            >
+              <div style={{ fontSize: 22, lineHeight: 1 }}>+</div>
+              <div className="text-[11px] font-bold">vaga</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  function sectionTitle(icon: string, text: string, count: number, hint?: string) {
+    return (
+      <div className="flex items-center gap-2 mb-2 mt-5">
+        <span style={{ fontSize: 15 }}>{icon}</span>
+        <span className="text-[13px] font-extrabold" style={{ color: "#c9c9cd" }}>{text}</span>
+        <span
+          className="text-[11px] font-bold px-2 py-0.5 rounded-full"
+          style={{ background: "rgba(255,255,255,0.08)", color: "#9a9a9f" }}
+        >
+          {count}
+        </span>
+        {hint && <span className="text-[11px]" style={{ color: "#6c6c72" }}>{hint}</span>}
+      </div>
+    );
+  }
+
+  const soloActive = hover === "solo";
+
   return (
     <div className="app-shell px-5 py-6">
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-2">
         <h1 className="text-white font-extrabold text-xl">Seus Alunos</h1>
         <div className="flex items-center gap-2">
           <button
@@ -210,89 +438,63 @@ export default function CoachDashboard() {
         </div>
       </div>
 
-      <div className="card overflow-hidden mb-4">
-        {athletes.length === 0 && (
-          <div className="p-5 text-sm" style={{ color: "#6c6c72" }}>
-            Nenhum aluno cadastrado ainda.
-          </div>
-        )}
-        {athletes.map((a, i) => (
-          <div
-            key={a.id}
-            className="px-4 py-3"
-            style={{ borderTop: i === 0 ? "none" : "1px solid rgba(255,255,255,0.09)" }}
-          >
-            <div className="flex items-center gap-3 mb-2.5">
-              <div
-                onClick={() => router.push(`/coach/${a.id}`)}
-                className="flex items-center gap-3 flex-1 cursor-pointer"
-              >
-                <div
-                  className="rounded-full flex items-center justify-center font-extrabold flex-shrink-0"
-                  style={{ width: 36, height: 36, fontSize: 13, background: "linear-gradient(135deg,#d4af37,#22c55e)", color: "#0d0d0d" }}
-                >
-                  {initials(a.name)}
-                </div>
-                <div className="flex-1 font-bold text-[14.5px] text-white">{a.name}</div>
-              </div>
-              <div className="flex flex-col gap-0.5 flex-shrink-0">
-                <button
-                  onClick={(e) => { e.stopPropagation(); moveAthlete(i, -1); }}
-                  disabled={i === 0}
-                  className="leading-none px-1"
-                  style={{ fontSize: 13, color: i === 0 ? "#3a3a3d" : "#9a9a9f" }}
-                >
-                  ▲
-                </button>
-                <button
-                  onClick={(e) => { e.stopPropagation(); moveAthlete(i, 1); }}
-                  disabled={i === athletes.length - 1}
-                  className="leading-none px-1"
-                  style={{ fontSize: 13, color: i === athletes.length - 1 ? "#3a3a3d" : "#9a9a9f" }}
-                >
-                  ▼
-                </button>
-              </div>
-              <div onClick={() => router.push(`/coach/${a.id}`)} className="cursor-pointer flex-shrink-0" style={{ color: "#6c6c72" }}>
-                ›
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 pl-[48px]">
-              <button
-                onClick={(e) => toggleCrossfit(a, e)}
-                className="px-2.5 py-1.5 rounded-md text-[10.5px] font-extrabold flex-shrink-0"
-                style={{
-                  background: a.crossfit_ativo ? "rgba(59,130,246,0.18)" : "transparent",
-                  color: a.crossfit_ativo ? "#3b82f6" : "#6c6c72",
-                  border: `1.5px solid ${a.crossfit_ativo ? "rgba(59,130,246,0.5)" : "rgba(255,255,255,0.16)"}`,
-                }}
-              >
-                CrossFit
-              </button>
-              <button
-                onClick={(e) => toggleRcpAtivo(a, e)}
-                className="px-2.5 py-1.5 rounded-md text-[10.5px] font-extrabold flex-shrink-0"
-                style={{
-                  background: a.rcp_ativo ? "rgba(34,197,94,0.18)" : "transparent",
-                  color: a.rcp_ativo ? "#22c55e" : "#6c6c72",
-                  border: `1.5px solid ${a.rcp_ativo ? "rgba(34,197,94,0.5)" : "rgba(255,255,255,0.16)"}`,
-                }}
-              >
-                RCP
-              </button>
-              <div className="flex-1" />
-              <button
-                onClick={(e) => handleDeleteAthlete(a, e)}
-                className="text-[11px] font-bold flex-shrink-0"
-                style={{ color: "#ef4444" }}
-              >
-                🗑 Remover
-              </button>
-            </div>
-          </div>
-        ))}
+      <div className="text-[11.5px] mb-1" style={{ color: "#6c6c72" }}>
+        Segure o ⠿ do aluno e arraste pra outro grupo. Solte em cima de um aluno sozinho pra formar uma dupla.
       </div>
+
+      {athletes.length === 0 && (
+        <div className="card p-5 text-sm mt-4" style={{ color: "#6c6c72" }}>
+          Nenhum aluno cadastrado ainda.
+        </div>
+      )}
+
+      {trios.length > 0 && (
+        <>
+          {sectionTitle("👥", "Trios", trios.length)}
+          {trios.map((g) => renderGroup(g, MAX_GRUPO))}
+        </>
+      )}
+
+      {duplas.length > 0 && (
+        <>
+          {sectionTitle("🤝", "Duplas", duplas.length, "falta 1 pra fechar trio")}
+          {duplas.map((g) => renderGroup(g, MAX_GRUPO))}
+        </>
+      )}
+
+      {(solos.length > 0 || drag) && (
+        <>
+          {sectionTitle("👤", "Sozinhos", solos.length)}
+          <div
+            data-drop="solo"
+            className="rounded-2xl p-2 mb-4"
+            style={{
+              border: soloActive ? "2px dashed #a3e635" : drag ? "2px dashed rgba(255,255,255,0.18)" : "2px dashed transparent",
+              minHeight: 60,
+            }}
+          >
+            <div className="grid grid-cols-2 gap-2">
+              {solos.map((a) => {
+                const dropKey = "with:" + a.id;
+                const active = hover === "group:" + (a.grupo_trio || "") && !!a.grupo_trio ? true : hover === dropKey;
+                return (
+                  <div
+                    key={a.id}
+                    data-drop={dropKey}
+                    className="rounded-2xl p-1.5 flex"
+                    style={{
+                      background: "#17171a",
+                      border: active ? "2px solid #a3e635" : "1px dashed rgba(255,255,255,0.22)",
+                    }}
+                  >
+                    {renderTile(a)}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
 
       {showNew ? (
         <div className="card p-4">
@@ -321,6 +523,28 @@ export default function CoachDashboard() {
         >
           + Novo aluno
         </button>
+      )}
+
+      {drag && (
+        <div
+          style={{
+            position: "fixed",
+            left: drag.x,
+            top: drag.y,
+            transform: "translate(-50%, -120%)",
+            pointerEvents: "none",
+            zIndex: 1000,
+            background: "#a3e635",
+            color: "#1a2e05",
+            fontWeight: 800,
+            fontSize: 13,
+            padding: "8px 14px",
+            borderRadius: 999,
+            boxShadow: "0 6px 20px rgba(0,0,0,0.5)",
+          }}
+        >
+          {drag.name}
+        </div>
       )}
     </div>
   );
