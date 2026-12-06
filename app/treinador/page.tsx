@@ -25,7 +25,8 @@ const ORDEM_REGIOES = [
   "Puxada (pull-up)",
 ];
 
-type Secao = "rcp" | "Mobilidade" | "Fortalecimento";
+type Secao = "rcp" | "Mobilidade" | "Fortalecimento" | "Programas";
+const ORDEM_PROGRAMAS = ["Hyrox", "Abdômen", "Core completo", "Emagrecimento", "Corrida"];
 type Tpl = TreinadorTemplate & { tipo?: string | null; regiao?: string | null; nivel?: number | null };
 
 function normalizar(texto: string) {
@@ -54,6 +55,8 @@ export default function TreinadorPage() {
   const [novaRegiao, setNovaRegiao] = useState("");
   const [videoAberto, setVideoAberto] = useState<{ f: TreinadorTemplate; n: number } | null>(null);
   const [avisos, setAvisos] = useState<Record<string, { ok: boolean; texto: string }>>({});
+  const [programaSel, setProgramaSel] = useState<string | null>(null);
+  const [novoPrograma, setNovoPrograma] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -72,7 +75,7 @@ export default function TreinadorPage() {
   }, []);
 
   // Tipo atual (Mobilidade ou Fortalecimento) vem da aba escolhida lá em cima
-  const tipo: string = secao === "rcp" ? "Mobilidade" : secao;
+  const tipo: string = secao === "rcp" || secao === "Programas" ? "Mobilidade" : secao;
 
   function setAviso(id: string, ok: boolean, texto: string) {
     setAvisos((prev) => ({ ...prev, [id]: { ok, texto } }));
@@ -108,6 +111,52 @@ export default function TreinadorPage() {
     await criarTemplate(tipo, nome, 1);
     setRegiao(nome);
     setNovaRegiao("");
+  }
+
+  async function criarSessao(programa: string, n: number) {
+    const nome = programa.trim();
+    if (!nome) return;
+    const { data, error } = await supabase
+      .from("treinador_templates")
+      .insert({ categoria: "programa", titulo: `${nome} · Sessão ${n}`, conteudo: "", position: n, tipo: nome, nivel: n })
+      .select()
+      .single();
+    if (error) {
+      window.alert("Não consegui criar: " + error.message);
+      return;
+    }
+    if (data) setTemplates((prev) => [...prev, data as TreinadorTemplate]);
+  }
+
+  async function addSessao() {
+    if (!programaAtual) return;
+    const proxima = Math.max(0, ...sessoesDoPrograma.map((t) => t.nivel || 0)) + 1;
+    await criarSessao(programaAtual, proxima);
+  }
+
+  async function addPrograma() {
+    const nome = novoPrograma.trim();
+    if (!nome) return;
+    if (nomesProgramas.includes(nome)) {
+      setProgramaSel(nome);
+      setNovoPrograma("");
+      return;
+    }
+    await criarSessao(nome, 1);
+    setProgramaSel(nome);
+    setNovoPrograma("");
+  }
+
+  async function updateSessaoNumero(f: Tpl, valor: string) {
+    const n = Number(valor);
+    if (!n || n < 1 || n === f.nivel) return;
+    if (sessoesDoPrograma.some((t) => t.id !== f.id && t.nivel === n)) {
+      setAviso(f.id, false, `Já existe a Sessão ${n} nesse programa.`);
+      return;
+    }
+    setTemplates((prev) => prev.map((t) => (t.id === f.id ? ({ ...t, nivel: n } as any) : t)));
+    const { error } = await supabase.from("treinador_templates").update({ nivel: n }).eq("id", f.id);
+    if (error) setAviso(f.id, false, "Erro ao salvar: " + error.message);
   }
 
   async function removeFortalecimento(id: string) {
@@ -224,6 +273,7 @@ export default function TreinadorPage() {
       setAviso(f.id, false, "Erro ao salvar: " + error.message);
       return;
     }
+    if (f.categoria === "programa") return;
     await broadcastFortalecimento(atualizado);
   }
 
@@ -260,6 +310,18 @@ export default function TreinadorPage() {
     (a, b) => posicaoRegiao(a) - posicaoRegiao(b) || a.localeCompare(b, "pt-BR")
   );
   const regiaoSel = regiao && regioes.includes(regiao) ? regiao : regioes[0] || null;
+  // ---- Programas (sessões em sequência)
+  const sessoesProgramas = templates.filter((t) => t.categoria === "programa") as Tpl[];
+  const nomesProgramas = Array.from(new Set(sessoesProgramas.map((t) => t.tipo).filter(Boolean) as string[])).sort((a, b) => {
+    const ia = ORDEM_PROGRAMAS.indexOf(a);
+    const ib = ORDEM_PROGRAMAS.indexOf(b);
+    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || a.localeCompare(b, "pt-BR");
+  });
+  const programaAtual = programaSel && nomesProgramas.includes(programaSel) ? programaSel : nomesProgramas[0] || null;
+  const sessoesDoPrograma = sessoesProgramas
+    .filter((t) => t.tipo === programaAtual)
+    .sort((a, b) => (a.nivel || 0) - (b.nivel || 0));
+
   const niveisDaRegiao = doTipo
     .filter((t) => t.regiao === regiaoSel)
     .sort((a, b) => (a.nivel || 0) - (b.nivel || 0) || (a.position || 0) - (b.position || 0));
@@ -364,6 +426,7 @@ export default function TreinadorPage() {
           { key: "rcp", label: "Protocolo RCP" },
           { key: "Mobilidade", label: "Mobilidade" },
           { key: "Fortalecimento", label: "Fortalecimento" },
+          { key: "Programas", label: "Programas" },
         ].map((t) => (
           <button
             key={t.key}
@@ -415,7 +478,7 @@ export default function TreinadorPage() {
         </div>
       )}
 
-      {secao !== "rcp" && (
+      {(secao === "Mobilidade" || secao === "Fortalecimento") && (
         <div>
           <div className="flex gap-2 mb-3 overflow-x-auto pb-0.5">
             {regioes.map((r) => (
@@ -614,6 +677,169 @@ export default function TreinadorPage() {
               style={{ background: "rgba(212,175,55,0.14)", color: "#d4af37", border: "1px dashed rgba(212,175,55,0.45)" }}
             >
               + Adicionar nível em {regiaoSel}
+            </button>
+          )}
+        </div>
+      )}
+
+      {secao === "Programas" && (
+        <div>
+          <div className="flex gap-2 mb-3 overflow-x-auto pb-0.5">
+            {nomesProgramas.map((p) => (
+              <button
+                key={p}
+                onClick={() => setProgramaSel(p)}
+                className="flex-shrink-0 px-4 py-2.5 rounded-full text-[13px] font-extrabold"
+                style={chipStyle(programaAtual === p, "blue")}
+              >
+                {p}
+              </button>
+            ))}
+            {nomesProgramas.length === 0 && (
+              <div className="text-[12px] py-2" style={{ color: "#6c6c72" }}>
+                Nenhum programa ainda. Crie o primeiro logo abaixo.
+              </div>
+            )}
+          </div>
+
+          <div className="flex gap-2 mb-4">
+            <input
+              value={novoPrograma}
+              onChange={(e) => setNovoPrograma(e.target.value)}
+              placeholder="Novo programa (ex: Hyrox, Corrida)"
+              className="flex-1 px-3 py-2.5 rounded-lg text-sm"
+              style={inputStyle}
+            />
+            <button
+              onClick={addPrograma}
+              className="px-4 rounded-lg font-extrabold text-sm"
+              style={{ background: "#d4af37", color: "#1a1400", border: "none" }}
+            >
+              + Programa
+            </button>
+          </div>
+
+          <div className="text-[11px] mb-4" style={{ color: "#6c6c72" }}>
+            Cada programa é uma sequência de sessões. O aluno vê uma sessão por vez em &quot;Treinos&quot; e só passa pra próxima quando marca &quot;Fiz&quot;. Você inicia o programa no perfil do aluno, em Treinos.
+          </div>
+
+          <div className="flex flex-col gap-3">
+            {sessoesDoPrograma.map((f) => (
+              <div key={f.id} className="card p-4">
+                <div className="flex items-center justify-between mb-3 gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="flex-shrink-0 px-2.5 py-1 rounded-full text-[11px] font-extrabold"
+                      style={{ background: "rgba(167,139,250,0.14)", color: "#a78bfa", border: "1px solid rgba(167,139,250,0.35)" }}
+                    >
+                      Sessão {f.nivel || "?"}
+                    </span>
+                    <h3 className="font-extrabold text-[15px] truncate" style={{ color: "#d4af37" }}>{f.titulo}</h3>
+                  </div>
+                  <button
+                    onClick={() => removeFortalecimento(f.id)}
+                    className="flex-shrink-0 text-[11px] font-bold"
+                    style={{ color: "#ef4444" }}
+                  >
+                    🗑 Remover
+                  </button>
+                </div>
+
+                <div className="flex gap-2 mb-3">
+                  <div className="flex-shrink-0" style={{ width: 92 }}>
+                    <label className="text-[11px] font-bold block mb-1" style={{ color: "#9a9a9f" }}>Sessão nº</label>
+                    <input
+                      type="number"
+                      min={1}
+                      key={`${f.id}-${f.nivel}`}
+                      defaultValue={f.nivel || ""}
+                      onBlur={(e) => updateSessaoNumero(f, e.target.value)}
+                      className="w-full px-2 py-2.5 rounded-lg text-sm text-center font-bold"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <label className="text-[11px] font-bold block mb-1" style={{ color: "#9a9a9f" }}>Nome (o aluno vê)</label>
+                    <input
+                      defaultValue={f.titulo || ""}
+                      onBlur={(e) => { if (e.target.value.trim() && e.target.value.trim() !== f.titulo) updateFortalecimentoField(f, "titulo", e.target.value.trim()); }}
+                      className="w-full px-3 py-2.5 rounded-lg text-sm"
+                      style={inputStyle}
+                    />
+                  </div>
+                </div>
+                {avisos[f.id]?.texto && (
+                  <div className="text-[11px] font-bold mb-3" style={{ color: avisos[f.id].ok ? "#22c55e" : "#ef4444" }}>
+                    {avisos[f.id].texto}
+                  </div>
+                )}
+
+                <input
+                  defaultValue={f.descricao || ""}
+                  onBlur={(e) => updateFortalecimentoField(f, "descricao", e.target.value)}
+                  placeholder="Objetivo da sessão, aquecimento, observações..."
+                  className="w-full px-3 py-2.5 rounded-lg text-sm mb-3"
+                  style={inputStyle}
+                />
+
+                <div className="flex flex-col gap-2">
+                  {EX_SLOTS.map((n) => (
+                    <div key={n} className="p-3 rounded-lg" style={{ background: "#101012", border: "1px solid rgba(255,255,255,0.08)" }}>
+                      <div className="flex gap-2 mb-2">
+                        <input
+                          placeholder="Séries x Reps"
+                          defaultValue={(f as any)[`ex${n}_sr`] || ""}
+                          onBlur={(e) => updateFortalecimentoField(f, `ex${n}_sr`, e.target.value)}
+                          className="px-2 py-2 rounded-md text-xs text-center flex-shrink-0"
+                          style={{ ...smallInputStyle, width: 90 }}
+                        />
+                        <input
+                          placeholder={`Movimento ${n}`}
+                          defaultValue={(f as any)[`ex${n}_mov`] || ""}
+                          onBlur={(e) => updateFortalecimentoField(f, `ex${n}_mov`, e.target.value)}
+                          className="flex-1 px-3 py-2 rounded-md text-sm"
+                          style={inputStyle}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setVideoAberto({ f, n })}
+                          title="Vídeo do movimento"
+                          className="flex-shrink-0 flex items-center justify-center rounded-md"
+                          style={{
+                            width: 36,
+                            height: 36,
+                            fontSize: 16,
+                            background: (f as any)[`ex${n}_video`] ? "rgba(34,197,94,0.14)" : "#1f2024",
+                            border: `1px solid ${(f as any)[`ex${n}_video`] ? "rgba(34,197,94,0.4)" : "rgba(255,255,255,0.16)"}`,
+                          }}
+                        >
+                          🎥
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-center gap-2">
+                        <span className="text-[11px] font-extrabold" style={{ color: "#9a9a9f" }}>REST</span>
+                        <input
+                          placeholder="0:00"
+                          defaultValue={(f as any)[`ex${n}_rest`] || ""}
+                          onBlur={(e) => updateFortalecimentoField(f, `ex${n}_rest`, e.target.value)}
+                          className="px-2 py-2 rounded-md text-xs text-center"
+                          style={{ ...smallInputStyle, width: 80 }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {programaAtual && (
+            <button
+              onClick={addSessao}
+              className="w-full mt-4 py-3 rounded-lg font-extrabold text-sm"
+              style={{ background: "rgba(167,139,250,0.14)", color: "#a78bfa", border: "1px dashed rgba(167,139,250,0.45)" }}
+            >
+              + Adicionar sessão em {programaAtual}
             </button>
           )}
         </div>
