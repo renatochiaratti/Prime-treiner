@@ -22,6 +22,25 @@ const MOV_TABS = [
 type MovTabKey = (typeof MOV_TABS)[number]["key"];
 type Section = "objetivos" | "movimentos" | "aulas" | "extras" | "plano" | "fortalecimentos" | "testes";
 const EX_SLOTS = [1, 2, 3, 4, 5, 6];
+const DIAS_SEMANA = [
+  { key: "seg", label: "Segunda" },
+  { key: "ter", label: "Terça" },
+  { key: "qua", label: "Quarta" },
+  { key: "qui", label: "Quinta" },
+  { key: "sex", label: "Sexta" },
+  { key: "sab", label: "Sábado" },
+  { key: "dom", label: "Domingo" },
+];
+const TIPOS_BIB = ["Mobilidade", "Fortalecimento"];
+type TplBib = {
+  id: string;
+  titulo: string;
+  descricao: string | null;
+  tipo: string | null;
+  regiao: string | null;
+  nivel: number | null;
+  [key: string]: any;
+};
 
 export default function AthleteEditorPage({ params }: { params: { athleteId: string } }) {
   const router = useRouter();
@@ -38,6 +57,12 @@ export default function AthleteEditorPage({ params }: { params: { athleteId: str
   const [movTab, setMovTab] = useState<MovTabKey>("levantamentos");
   const [copiedLink, setCopiedLink] = useState(false);
   const [videoAberto, setVideoAberto] = useState<{ f: AthleteFortalecimento; n: number } | null>(null);
+  const [biblioteca, setBiblioteca] = useState<TplBib[]>([]);
+  const [addTipo, setAddTipo] = useState("Mobilidade");
+  const [addRegiao, setAddRegiao] = useState("");
+  const [addNivel, setAddNivel] = useState("");
+  const [addDia, setAddDia] = useState("");
+  const [addAviso, setAddAviso] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -48,7 +73,7 @@ export default function AthleteEditorPage({ params }: { params: { athleteId: str
       if (!a) { router.replace("/coach/dashboard"); return; }
       setAthlete(a as Athlete);
 
-      const [{ data: obj }, { data: mov }, { data: ex }, { data: ck }, { data: au }, { data: pay }, { data: fort }] = await Promise.all([
+      const [{ data: obj }, { data: mov }, { data: ex }, { data: ck }, { data: au }, { data: pay }, { data: fort }, { data: bib }] = await Promise.all([
         supabase.from("objetivos").select("*").eq("athlete_id", params.athleteId).order("position"),
         supabase.from("movement_rows").select("*").eq("athlete_id", params.athleteId).order("position"),
         supabase.from("rcp_extras").select("*").eq("athlete_id", params.athleteId),
@@ -56,6 +81,7 @@ export default function AthleteEditorPage({ params }: { params: { athleteId: str
         supabase.from("aulas").select("*").eq("athlete_id", params.athleteId).order("data"),
         supabase.from("pagamentos").select("*").eq("athlete_id", params.athleteId).order("position", { ascending: true }),
         supabase.from("athlete_fortalecimentos").select("*").eq("athlete_id", params.athleteId).order("position"),
+        supabase.from("treinador_templates").select("*").eq("categoria", "fortalecimento"),
       ]);
 
       setObjetivos((obj as Objetivo[]) || []);
@@ -65,6 +91,7 @@ export default function AthleteEditorPage({ params }: { params: { athleteId: str
       setAulas((au as Aula[]) || []);
       setPagamentos((pay as Pagamento[]) || []);
       setFortalecimentos((fort as AthleteFortalecimento[]) || []);
+      setBiblioteca((bib as TplBib[]) || []);
       setLoading(false);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -107,6 +134,48 @@ export default function AthleteEditorPage({ params }: { params: { athleteId: str
   async function updateFortalecimentoField(f: AthleteFortalecimento, campo: string, valor: string) {
     setFortalecimentos((prev) => prev.map((x) => (x.id === f.id ? { ...x, [campo]: valor } : x)));
     await supabase.from("athlete_fortalecimentos").update({ [campo]: valor }).eq("id", f.id);
+  }
+
+  async function adicionarDaBiblioteca() {
+    setAddAviso("");
+    const modelo = biblioteca.find(
+      (t) => t.tipo === addTipo && t.regiao === addRegiao && String(t.nivel) === addNivel
+    );
+    if (!modelo) {
+      setAddAviso("Escolha o tipo, a região e o nível.");
+      return;
+    }
+    const copia: Record<string, any> = {
+      athlete_id: params.athleteId,
+      template_id: null,
+      titulo: modelo.titulo,
+      descricao: modelo.descricao || "",
+      position: fortalecimentos.length,
+      dia: addDia || null,
+      tipo: modelo.tipo,
+      regiao: modelo.regiao,
+      nivel: modelo.nivel,
+    };
+    for (const n of EX_SLOTS) {
+      copia[`ex${n}_sr`] = modelo[`ex${n}_sr`] || "";
+      copia[`ex${n}_mov`] = modelo[`ex${n}_mov`] || "";
+      copia[`ex${n}_rest`] = modelo[`ex${n}_rest`] || "";
+      copia[`ex${n}_video`] = modelo[`ex${n}_video`] || "";
+    }
+    const { data, error } = await supabase.from("athlete_fortalecimentos").insert(copia).select().single();
+    if (error || !data) {
+      setAddAviso("Não consegui adicionar: " + (error?.message || "sem resposta"));
+      return;
+    }
+    setFortalecimentos((prev) => [...prev, data as AthleteFortalecimento]);
+    setAddAviso("✓ Adicionado: " + modelo.titulo);
+  }
+
+  async function removerFortalecimento(f: AthleteFortalecimento) {
+    const confirmado = window.confirm("Tirar esse treino do plano desse aluno?");
+    if (!confirmado) return;
+    await supabase.from("athlete_fortalecimentos").delete().eq("id", f.id);
+    setFortalecimentos((prev) => prev.filter((x) => x.id !== f.id));
   }
 
   if (loading || !athlete) {
@@ -334,18 +403,107 @@ export default function AthleteEditorPage({ params }: { params: { athleteId: str
 
       {section === "fortalecimentos" && (
         <div className="mb-4">
+          <div className="card p-4 mb-4">
+            <h3 className="font-extrabold text-[14px] mb-3" style={{ color: "#f97316" }}>+ Adicionar da biblioteca</h3>
+            <div className="flex gap-2 mb-2">
+              <select
+                value={addTipo}
+                onChange={(e) => { setAddTipo(e.target.value); setAddRegiao(""); setAddNivel(""); }}
+                className="flex-1 px-2 py-2.5 rounded-lg text-sm font-bold"
+                style={inputStyle}
+              >
+                {TIPOS_BIB.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+              <select
+                value={addRegiao}
+                onChange={(e) => { setAddRegiao(e.target.value); setAddNivel(""); }}
+                className="flex-1 px-2 py-2.5 rounded-lg text-sm font-bold"
+                style={inputStyle}
+              >
+                <option value="">Região…</option>
+                {Array.from(new Set(biblioteca.filter((t) => t.tipo === addTipo && t.regiao).map((t) => t.regiao as string)))
+                  .sort((a, b) => a.localeCompare(b, "pt-BR"))
+                  .map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+              </select>
+            </div>
+            <div className="flex gap-2 mb-3">
+              <select
+                value={addNivel}
+                onChange={(e) => setAddNivel(e.target.value)}
+                className="flex-1 px-2 py-2.5 rounded-lg text-sm font-bold"
+                style={inputStyle}
+              >
+                <option value="">Nível…</option>
+                {biblioteca
+                  .filter((t) => t.tipo === addTipo && t.regiao === addRegiao && t.nivel)
+                  .sort((a, b) => (a.nivel || 0) - (b.nivel || 0))
+                  .map((t) => (
+                    <option key={t.id} value={String(t.nivel)}>Nível {t.nivel}</option>
+                  ))}
+              </select>
+              <select
+                value={addDia}
+                onChange={(e) => setAddDia(e.target.value)}
+                className="flex-1 px-2 py-2.5 rounded-lg text-sm font-bold"
+                style={inputStyle}
+              >
+                <option value="">Sem dia fixo</option>
+                {DIAS_SEMANA.map((d) => (
+                  <option key={d.key} value={d.key}>{d.label}</option>
+                ))}
+              </select>
+            </div>
+            <button
+              onClick={adicionarDaBiblioteca}
+              className="w-full py-3 rounded-lg font-extrabold text-sm"
+              style={{ background: "#f97316", color: "#1a0a00", border: "none" }}
+            >
+              Adicionar ao plano de {athlete.name}
+            </button>
+            {addAviso && (
+              <div className="text-[11px] font-bold mt-2" style={{ color: addAviso.startsWith("✓") ? "#22c55e" : "#ef4444" }}>
+                {addAviso}
+              </div>
+            )}
+          </div>
+
           <div className="text-[11px] mb-3" style={{ color: "#6c6c72" }}>
-            Vêm automaticamente da sua biblioteca (Treinador). Edite aqui só se quiser personalizar pra esse aluno.
+            Cada treino adicionado é uma cópia só desse aluno: você pode ajustar séries, movimentos e vídeos sem mexer na biblioteca. O dia escolhido aparece dentro de &quot;Treinos&quot;, no link do aluno.
           </div>
           {fortalecimentos.length === 0 && (
             <div className="text-center text-sm py-8" style={{ color: "#6c6c72" }}>
-              Nenhum fortalecimento ainda. Adicione na sua biblioteca (Treinador) que aparece aqui automaticamente.
+              Nenhum treino de fortalecimento ou mobilidade ainda. Use o quadro acima pra adicionar.
             </div>
           )}
           <div className="flex flex-col gap-3">
             {fortalecimentos.map((f) => (
               <div key={f.id} className="card p-4">
-                <h3 className="font-extrabold text-[15px] mb-3" style={{ color: "#f97316" }}>{f.titulo}</h3>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <h3 className="font-extrabold text-[15px] min-w-0" style={{ color: "#f97316" }}>{f.titulo}</h3>
+                  <button
+                    onClick={() => removerFortalecimento(f)}
+                    className="flex-shrink-0 text-[11px] font-bold"
+                    style={{ color: "#ef4444" }}
+                  >
+                    🗑 Tirar
+                  </button>
+                </div>
+                <label className="text-[11px] font-bold block mb-1" style={{ color: "#9a9a9f" }}>Dia da semana</label>
+                <select
+                  value={(f as any).dia || ""}
+                  onChange={(e) => updateFortalecimentoField(f, "dia", e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-lg text-sm font-bold mb-3"
+                  style={inputStyle}
+                >
+                  <option value="">Sem dia fixo</option>
+                  {DIAS_SEMANA.map((d) => (
+                    <option key={d.key} value={d.key}>{d.label}</option>
+                  ))}
+                </select>
                 <input
                   defaultValue={f.descricao || ""}
                   onBlur={(e) => updateFortalecimentoField(f, "descricao", e.target.value)}
