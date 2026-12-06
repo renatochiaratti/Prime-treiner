@@ -8,6 +8,7 @@ import VideoModal from "@/components/VideoModal";
 
 const SEMANAS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const EX_SLOTS = [1, 2, 3, 4, 5, 6];
+const EX_MAX = 16; // linhas por sessão nos programas
 const TIPOS = ["Mobilidade", "Fortalecimento"] as const;
 const NIVEIS = [1, 2, 3, 4, 5];
 const ORDEM_REGIOES = [
@@ -142,6 +143,16 @@ export default function TreinadorPage() {
     }
     await criarSessao(nome, 1);
     setSecao(nome);
+  }
+
+  // Linhas que aparecem em cada sessão de programa: as preenchidas + 1 vazia no fim (até EX_MAX)
+  function slotsDe(f: Tpl) {
+    let ultimo = 0;
+    for (let n = 1; n <= EX_MAX; n++) {
+      if ((f as any)[`ex${n}_mov`] || (f as any)[`ex${n}_sr`]) ultimo = n;
+    }
+    const total = Math.min(EX_MAX, Math.max(6, ultimo + 1));
+    return Array.from({ length: total }, (_, i) => i + 1);
   }
 
   async function updateSessaoNumero(f: Tpl, valor: string) {
@@ -695,7 +706,7 @@ export default function TreinadorPage() {
       {programaAtual && (
         <div>
           <div className="text-[11px] mb-4" style={{ color: "#6c6c72" }}>
-            {programaAtual} é uma sequência de sessões. O aluno vê uma sessão por vez em &quot;Treinos&quot; e só passa pra próxima quando marca &quot;Fiz&quot;. Você inicia o programa no perfil do aluno, em Treinos.
+            {programaAtual} é uma sequência de sessões. O aluno vê uma sessão por vez em &quot;Treinos&quot; e só passa pra próxima quando marca &quot;Fiz&quot;. Cada linha é um passo da sessão, de cima pra baixo (ex.: &quot;400 m&quot; + &quot;Run&quot;, depois &quot;250 m&quot; + &quot;SkiErg&quot;). Sempre sobra uma linha vazia no fim pra continuar, até {EX_MAX} linhas. Você inicia o programa no perfil do aluno, em Treinos.
           </div>
 
           {sessoesDoPrograma.length === 0 && (
@@ -755,27 +766,28 @@ export default function TreinadorPage() {
                   </div>
                 )}
 
-                <input
+                <textarea
                   defaultValue={f.descricao || ""}
                   onBlur={(e) => updateFortalecimentoField(f, "descricao", e.target.value)}
-                  placeholder="Objetivo da sessão, aquecimento, observações..."
+                  rows={4}
+                  placeholder="Objetivo da sessão, como fazer, aquecimento, observações..."
                   className="w-full px-3 py-2.5 rounded-lg text-sm mb-3"
                   style={inputStyle}
                 />
 
                 <div className="flex flex-col gap-2">
-                  {EX_SLOTS.map((n) => (
+                  {slotsDe(f).map((n) => (
                     <div key={n} className="p-3 rounded-lg" style={{ background: "#101012", border: "1px solid rgba(255,255,255,0.08)" }}>
                       <div className="flex gap-2 mb-2">
                         <input
-                          placeholder="Séries x Reps"
+                          placeholder="Qtd (ex: 400 m)"
                           defaultValue={(f as any)[`ex${n}_sr`] || ""}
                           onBlur={(e) => updateFortalecimentoField(f, `ex${n}_sr`, e.target.value)}
                           className="px-2 py-2 rounded-md text-xs text-center flex-shrink-0"
                           style={{ ...smallInputStyle, width: 90 }}
                         />
                         <input
-                          placeholder={`Movimento ${n}`}
+                          placeholder={`Linha ${n} (ex: Run, SkiErg)`}
                           defaultValue={(f as any)[`ex${n}_mov`] || ""}
                           onBlur={(e) => updateFortalecimentoField(f, `ex${n}_mov`, e.target.value)}
                           className="flex-1 px-3 py-2 rounded-md text-sm"
@@ -826,7 +838,7 @@ export default function TreinadorPage() {
 
       {videoAberto && (
         <VideoModal
-          title={`${videoAberto.f.titulo} · Exercício ${videoAberto.n}`}
+          title={`${videoAberto.f.titulo} · Linha ${videoAberto.n}`}
           initialUrl={(videoAberto.f as any)[`ex${videoAberto.n}_video`] || ""}
           editable
           onClose={() => setVideoAberto(null)}
