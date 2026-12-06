@@ -25,8 +25,9 @@ const ORDEM_REGIOES = [
   "Puxada (pull-up)",
 ];
 
-type Secao = "rcp" | "Mobilidade" | "Fortalecimento" | "Programas";
-const ORDEM_PROGRAMAS = ["Hyrox", "Abdômen", "Core completo", "Emagrecimento", "Corrida"];
+// Abas fixas: "rcp", "Mobilidade", "Fortalecimento". Qualquer outro nome é um programa (aba própria).
+type Secao = string;
+const ORDEM_PROGRAMAS = ["Corrida", "Hyrox", "Abdômen", "Core completo", "Emagrecimento"];
 type Tpl = TreinadorTemplate & { tipo?: string | null; regiao?: string | null; nivel?: number | null };
 
 function normalizar(texto: string) {
@@ -55,8 +56,6 @@ export default function TreinadorPage() {
   const [novaRegiao, setNovaRegiao] = useState("");
   const [videoAberto, setVideoAberto] = useState<{ f: TreinadorTemplate; n: number } | null>(null);
   const [avisos, setAvisos] = useState<Record<string, { ok: boolean; texto: string }>>({});
-  const [programaSel, setProgramaSel] = useState<string | null>(null);
-  const [novoPrograma, setNovoPrograma] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -75,7 +74,7 @@ export default function TreinadorPage() {
   }, []);
 
   // Tipo atual (Mobilidade ou Fortalecimento) vem da aba escolhida lá em cima
-  const tipo: string = secao === "rcp" || secao === "Programas" ? "Mobilidade" : secao;
+  const tipo: string = secao === "Fortalecimento" ? "Fortalecimento" : "Mobilidade";
 
   function setAviso(id: string, ok: boolean, texto: string) {
     setAvisos((prev) => ({ ...prev, [id]: { ok, texto } }));
@@ -134,17 +133,15 @@ export default function TreinadorPage() {
     await criarSessao(programaAtual, proxima);
   }
 
-  async function addPrograma() {
-    const nome = novoPrograma.trim();
+  async function novoProgramaTab() {
+    const nome = (window.prompt("Nome do novo programa:") || "").trim();
     if (!nome) return;
     if (nomesProgramas.includes(nome)) {
-      setProgramaSel(nome);
-      setNovoPrograma("");
+      setSecao(nome);
       return;
     }
     await criarSessao(nome, 1);
-    setProgramaSel(nome);
-    setNovoPrograma("");
+    setSecao(nome);
   }
 
   async function updateSessaoNumero(f: Tpl, valor: string) {
@@ -160,7 +157,7 @@ export default function TreinadorPage() {
   }
 
   async function removeFortalecimento(id: string) {
-    const confirmado = window.confirm("Remover esse nível da biblioteca? Ele também some do plano dos alunos.");
+    const confirmado = window.confirm("Remover isso da biblioteca? Também some do plano dos alunos.");
     if (!confirmado) return;
     await supabase.from("athlete_fortalecimentos").delete().eq("template_id", id);
     await supabase.from("treinador_templates").delete().eq("id", id);
@@ -310,14 +307,17 @@ export default function TreinadorPage() {
     (a, b) => posicaoRegiao(a) - posicaoRegiao(b) || a.localeCompare(b, "pt-BR")
   );
   const regiaoSel = regiao && regioes.includes(regiao) ? regiao : regioes[0] || null;
-  // ---- Programas (sessões em sequência)
+
+  // ---- Programas (cada programa é uma aba; dentro, as sessões em sequência)
   const sessoesProgramas = templates.filter((t) => t.categoria === "programa") as Tpl[];
-  const nomesProgramas = Array.from(new Set(sessoesProgramas.map((t) => t.tipo).filter(Boolean) as string[])).sort((a, b) => {
+  const nomesProgramas = Array.from(
+    new Set([...ORDEM_PROGRAMAS, ...(sessoesProgramas.map((t) => t.tipo).filter(Boolean) as string[])])
+  ).sort((a, b) => {
     const ia = ORDEM_PROGRAMAS.indexOf(a);
     const ib = ORDEM_PROGRAMAS.indexOf(b);
     return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib) || a.localeCompare(b, "pt-BR");
   });
-  const programaAtual = programaSel && nomesProgramas.includes(programaSel) ? programaSel : nomesProgramas[0] || null;
+  const programaAtual = nomesProgramas.includes(secao) ? secao : null;
   const sessoesDoPrograma = sessoesProgramas
     .filter((t) => t.tipo === programaAtual)
     .sort((a, b) => (a.nivel || 0) - (b.nivel || 0));
@@ -410,6 +410,13 @@ export default function TreinadorPage() {
     );
   }
 
+  const abas = [
+    { key: "rcp", label: "Protocolo RCP" },
+    { key: "Mobilidade", label: "Mobilidade" },
+    { key: "Fortalecimento", label: "Fortalecimento" },
+    ...nomesProgramas.map((p) => ({ key: p, label: p })),
+  ];
+
   return (
     <div className="app-shell px-5 py-5" style={{ paddingBottom: 60 }}>
       <button onClick={() => router.push("/coach/dashboard")} className="text-xs font-bold mb-3" style={{ color: "#6c6c72" }}>
@@ -422,12 +429,7 @@ export default function TreinadorPage() {
       </div>
 
       <div className="flex gap-1.5 mb-5 overflow-x-auto pb-0.5" style={{ borderBottom: "2px solid rgba(255,255,255,0.09)" }}>
-        {[
-          { key: "rcp", label: "Protocolo RCP" },
-          { key: "Mobilidade", label: "Mobilidade" },
-          { key: "Fortalecimento", label: "Fortalecimento" },
-          { key: "Programas", label: "Programas" },
-        ].map((t) => (
+        {abas.map((t) => (
           <button
             key={t.key}
             onClick={() => { setSecao(t.key as Secao); setRegiao(null); }}
@@ -437,6 +439,14 @@ export default function TreinadorPage() {
             {t.label}
           </button>
         ))}
+        <button
+          onClick={novoProgramaTab}
+          title="Criar novo programa"
+          className="flex-shrink-0 px-4 py-2.5 text-[13px] font-extrabold rounded-full"
+          style={{ background: "#18191c", color: "#d4af37", border: "1px dashed rgba(212,175,55,0.45)" }}
+        >
+          +
+        </button>
       </div>
 
       {secao === "rcp" && (
@@ -682,46 +692,17 @@ export default function TreinadorPage() {
         </div>
       )}
 
-      {secao === "Programas" && (
+      {programaAtual && (
         <div>
-          <div className="flex gap-2 mb-3 overflow-x-auto pb-0.5">
-            {nomesProgramas.map((p) => (
-              <button
-                key={p}
-                onClick={() => setProgramaSel(p)}
-                className="flex-shrink-0 px-4 py-2.5 rounded-full text-[13px] font-extrabold"
-                style={chipStyle(programaAtual === p, "blue")}
-              >
-                {p}
-              </button>
-            ))}
-            {nomesProgramas.length === 0 && (
-              <div className="text-[12px] py-2" style={{ color: "#6c6c72" }}>
-                Nenhum programa ainda. Crie o primeiro logo abaixo.
-              </div>
-            )}
-          </div>
-
-          <div className="flex gap-2 mb-4">
-            <input
-              value={novoPrograma}
-              onChange={(e) => setNovoPrograma(e.target.value)}
-              placeholder="Novo programa (ex: Hyrox, Corrida)"
-              className="flex-1 px-3 py-2.5 rounded-lg text-sm"
-              style={inputStyle}
-            />
-            <button
-              onClick={addPrograma}
-              className="px-4 rounded-lg font-extrabold text-sm"
-              style={{ background: "#d4af37", color: "#1a1400", border: "none" }}
-            >
-              + Programa
-            </button>
-          </div>
-
           <div className="text-[11px] mb-4" style={{ color: "#6c6c72" }}>
-            Cada programa é uma sequência de sessões. O aluno vê uma sessão por vez em &quot;Treinos&quot; e só passa pra próxima quando marca &quot;Fiz&quot;. Você inicia o programa no perfil do aluno, em Treinos.
+            {programaAtual} é uma sequência de sessões. O aluno vê uma sessão por vez em &quot;Treinos&quot; e só passa pra próxima quando marca &quot;Fiz&quot;. Você inicia o programa no perfil do aluno, em Treinos.
           </div>
+
+          {sessoesDoPrograma.length === 0 && (
+            <div className="text-center text-sm py-8" style={{ color: "#6c6c72" }}>
+              Nenhuma sessão em {programaAtual} ainda. Toque em &quot;+ Adicionar sessão&quot; abaixo.
+            </div>
+          )}
 
           <div className="flex flex-col gap-3">
             {sessoesDoPrograma.map((f) => (
@@ -833,15 +814,13 @@ export default function TreinadorPage() {
             ))}
           </div>
 
-          {programaAtual && (
-            <button
-              onClick={addSessao}
-              className="w-full mt-4 py-3 rounded-lg font-extrabold text-sm"
-              style={{ background: "rgba(167,139,250,0.14)", color: "#a78bfa", border: "1px dashed rgba(167,139,250,0.45)" }}
-            >
-              + Adicionar sessão em {programaAtual}
-            </button>
-          )}
+          <button
+            onClick={addSessao}
+            className="w-full mt-4 py-3 rounded-lg font-extrabold text-sm"
+            style={{ background: "rgba(167,139,250,0.14)", color: "#a78bfa", border: "1px dashed rgba(167,139,250,0.45)" }}
+          >
+            + Adicionar sessão em {programaAtual}
+          </button>
         </div>
       )}
 
