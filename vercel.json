@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/sync-sugarwod",
+      "schedule": "0 23 * * 0"
+    }
+  ]
+}
