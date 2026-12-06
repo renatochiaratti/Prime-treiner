@@ -64,6 +64,29 @@ type Registro = {
   feito_em: string | null;
 };
 
+type Ficha = {
+  objetivo: string;
+  dias_semana: string;
+  corrida: string;
+  dor: string;
+  obs: string;
+};
+
+const FICHA_VAZIA: Ficha = { objetivo: "", dias_semana: "", corrida: "", dor: "", obs: "" };
+
+const OBJETIVOS = [
+  "Emagrecer",
+  "Ganhar condicionamento",
+  "Começar a correr",
+  "Correr 5 km",
+  "Correr 10 km",
+  "Hyrox",
+  "Fortalecer abdômen e core",
+  "Saúde geral",
+];
+
+const NIVEIS_CORRIDA = ["Nunca corri", "Corro até 3 km", "Corro até 5 km", "Corro 10 km ou mais"];
+
 function hojeLocal() {
   const d = new Date();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -113,13 +136,15 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
   const [novoPrograma, setNovoPrograma] = useState("");
   const [novaSessao, setNovaSessao] = useState("");
   const [aviso, setAviso] = useState("");
+  const [ficha, setFicha] = useState<Ficha>(FICHA_VAZIA);
+  const [fichaMsg, setFichaMsg] = useState("");
   const [videoAberto, setVideoAberto] = useState<{ s: Sessao; n: number } | null>(null);
   // tempos digitados: { "<idDoPrograma>:<sessao>": { 0: total manual, 1: linha 1, 2: linha 2... } }
   const [tempos, setTempos] = useState<Record<string, Record<number, string>>>({});
 
   useEffect(() => {
     (async () => {
-      const [{ data: tpl }, { data: prog }, { data: regs }] = await Promise.all([
+      const [{ data: tpl }, { data: prog }, { data: regs }, { data: fic }] = await Promise.all([
         supabase.from("treinador_templates").select("*").eq("categoria", "programa"),
         supabase.from("athlete_programas").select("*").eq("athlete_id", athleteId).eq("ativo", true).order("created_at"),
         supabase
@@ -128,7 +153,17 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
           .eq("athlete_id", athleteId)
           .order("feito_em", { ascending: false })
           .limit(200),
+        supabase.from("athlete_fichas").select("*").eq("athlete_id", athleteId).maybeSingle(),
       ]);
+      if (fic) {
+        setFicha({
+          objetivo: (fic as any).objetivo || "",
+          dias_semana: (fic as any).dias_semana ? String((fic as any).dias_semana) : "",
+          corrida: (fic as any).corrida || "",
+          dor: (fic as any).dor || "",
+          obs: (fic as any).obs || "",
+        });
+      }
       setSessoes((tpl as Sessao[]) || []);
       setMeus((prog as ProgramaAluno[]) || []);
       setRegistros((regs as Registro[]) || []);
@@ -183,6 +218,25 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
     return Object.entries(t)
       .filter(([n]) => Number(n) >= 1)
       .reduce((acc, [, v]) => acc + emSegundos(v), 0);
+  }
+
+  async function salvarFicha(campo: keyof Ficha, valor: string) {
+    const nova = { ...ficha, [campo]: valor };
+    setFicha(nova);
+    setFichaMsg("");
+    const { error } = await supabase.from("athlete_fichas").upsert(
+      {
+        athlete_id: athleteId,
+        objetivo: nova.objetivo || null,
+        dias_semana: nova.dias_semana ? Number(nova.dias_semana) : null,
+        corrida: nova.corrida || null,
+        dor: nova.dor || null,
+        obs: nova.obs || null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "athlete_id" }
+    );
+    setFichaMsg(error ? "Erro ao salvar: " + error.message : "✓ Salvo");
   }
 
   async function salvar(p: ProgramaAluno, campos: Partial<ProgramaAluno>) {
@@ -287,6 +341,88 @@ export default function ProgramasPanel({ athleteId, editable }: { athleteId: str
       <div className="text-[12.5px] font-extrabold mb-2" style={{ color: "#a78bfa" }}>
         🏁 Programas
       </div>
+
+      {editable && (
+        <details className="card p-4 mb-3" style={{ border: "1px solid rgba(204,255,0,0.25)" }}>
+          <summary className="cursor-pointer font-extrabold text-[14px]" style={{ color: "#ccff00" }}>
+            📋 Ficha do aluno{ficha.objetivo ? ` · ${ficha.objetivo}` : " · preencher"}
+          </summary>
+          <div className="flex flex-col gap-3 mt-3">
+            <div>
+              <label className="text-[11px] font-bold block mb-1" style={{ color: "#9a9a9f" }}>Objetivo principal</label>
+              <select
+                value={ficha.objetivo}
+                onChange={(e) => salvarFicha("objetivo", e.target.value)}
+                className="w-full px-2 py-2.5 rounded-lg text-sm font-bold"
+                style={inputStyle}
+              >
+                <option value="">Escolha…</option>
+                {OBJETIVOS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex gap-2">
+              <div className="flex-1">
+                <label className="text-[11px] font-bold block mb-1" style={{ color: "#9a9a9f" }}>Dias de treino por semana</label>
+                <select
+                  value={ficha.dias_semana}
+                  onChange={(e) => salvarFicha("dias_semana", e.target.value)}
+                  className="w-full px-2 py-2.5 rounded-lg text-sm font-bold"
+                  style={inputStyle}
+                >
+                  <option value="">Escolha…</option>
+                  {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+                    <option key={n} value={String(n)}>{n} {n === 1 ? "dia" : "dias"}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex-1">
+                <label className="text-[11px] font-bold block mb-1" style={{ color: "#9a9a9f" }}>Nível de corrida</label>
+                <select
+                  value={ficha.corrida}
+                  onChange={(e) => salvarFicha("corrida", e.target.value)}
+                  className="w-full px-2 py-2.5 rounded-lg text-sm font-bold"
+                  style={inputStyle}
+                >
+                  <option value="">Escolha…</option>
+                  {NIVEIS_CORRIDA.map((o) => (
+                    <option key={o} value={o}>{o}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="text-[11px] font-bold block mb-1" style={{ color: "#ef4444" }}>Dor ou lesão (onde?)</label>
+              <input
+                key={`dor-${ficha.dor}`}
+                defaultValue={ficha.dor}
+                onBlur={(e) => { if (e.target.value !== ficha.dor) salvarFicha("dor", e.target.value); }}
+                placeholder="Ex: joelho direito, lombar. Deixe vazio se não tem"
+                className="w-full px-3 py-2.5 rounded-lg text-sm"
+                style={inputStyle}
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-bold block mb-1" style={{ color: "#9a9a9f" }}>Observações</label>
+              <textarea
+                key={`obs-${ficha.obs}`}
+                defaultValue={ficha.obs}
+                onBlur={(e) => { if (e.target.value !== ficha.obs) salvarFicha("obs", e.target.value); }}
+                rows={3}
+                placeholder="Rotina, restrições, o que o aluno pediu..."
+                className="w-full px-3 py-2.5 rounded-lg text-sm"
+                style={inputStyle}
+              />
+            </div>
+            {fichaMsg && (
+              <div className="text-[11px] font-bold" style={{ color: fichaMsg.startsWith("✓") ? "#22c55e" : "#ef4444" }}>
+                {fichaMsg}
+              </div>
+            )}
+          </div>
+        </details>
+      )}
 
       <div className="flex flex-col gap-3">
         {meus.map((p) => {
