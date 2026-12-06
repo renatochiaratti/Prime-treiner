@@ -34,9 +34,15 @@ function parseStart(s: string | null): Date | null {
   return new Date(Date.UTC(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8))));
 }
 
-type Treino = { dateInt: number; title: string; description: string };
+type Treino = { dateInt: number; title: string; description: string; publicado: boolean };
 
-async function fetchWorkouts(apiKey: string, from: number, to: number, trackId: string | null) {
+async function fetchWorkouts(
+  apiKey: string,
+  from: number,
+  to: number,
+  trackId: string | null,
+  incluirRascunho: boolean
+) {
   const out: Treino[] = [];
   let url: string | null =
     `https://api.sugarwod.com/v2/workouts?dates=${from}-${to}` +
@@ -59,11 +65,13 @@ async function fetchWorkouts(apiKey: string, from: number, to: number, trackId: 
       const a = it?.attributes ? it.attributes : it;
       const dateInt = Number(a?.scheduled_date_int);
       if (!dateInt) continue;
-      if (a?.is_published === false) continue;
+      const publicado = a?.is_published !== false;
+      if (!publicado && !incluirRascunho) continue;
       out.push({
         dateInt,
         title: String(a?.title || "").trim(),
         description: String(a?.description || "").trim(),
+        publicado,
       });
     }
 
@@ -95,6 +103,7 @@ export async function GET(req: Request) {
   }
 
   const dry = u.searchParams.get("dry") === "1";
+  const incluirRascunho = u.searchParams.get("rascunho") === "1";
   const trackId = u.searchParams.get("track") || process.env.SUGARWOD_TRACK_ID || null;
   const monday = parseStart(u.searchParams.get("start")) || defaultMonday();
 
@@ -106,7 +115,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const workouts = await fetchWorkouts(apiKey, dias[0].dateInt, dias[6].dateInt, trackId);
+    const workouts = await fetchWorkouts(apiKey, dias[0].dateInt, dias[6].dateInt, trackId, incluirRascunho);
 
     const textoPorDia: Record<string, string> = {};
     for (const dia of dias) {
@@ -122,7 +131,9 @@ export async function GET(req: Request) {
         ok: true,
         simulacao: true,
         semana: `${dias[0].dateInt} a ${dias[6].dateInt}`,
+        incluiRascunho: incluirRascunho,
         treinosEncontrados: workouts.length,
+        resumo: workouts.map((w) => ({ data: w.dateInt, titulo: w.title, publicado: w.publicado })),
         textoPorDia,
       });
     }
