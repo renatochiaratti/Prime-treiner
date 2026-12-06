@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
-import type { RcpExtra, RcpCheck } from "@/lib/types";
+import type { RcpExtra, RcpCheck, AthleteFortalecimento } from "@/lib/types";
+import VideoModal from "@/components/VideoModal";
 
 const DIAS = [
   { key: "seg", label: "Segunda" },
@@ -13,6 +14,8 @@ const DIAS = [
   { key: "sab", label: "Sábado" },
   { key: "dom", label: "Domingo" },
 ];
+
+const EX_SLOTS = [1, 2, 3, 4, 5, 6];
 
 type Status = "amarelo" | "verde" | "vermelho";
 
@@ -44,6 +47,30 @@ export default function RcpExtrasPanel({
   const [extras, setExtras] = useState<RcpExtra[]>(initialExtras);
   const [checks, setChecks] = useState<RcpCheck[]>(initialChecks);
   const [selectedDia, setSelectedDia] = useState<string | null>(null);
+  const [fortalecimentos, setFortalecimentos] = useState<AthleteFortalecimento[]>([]);
+  const [videoAberto, setVideoAberto] = useState<{ f: AthleteFortalecimento; n: number } | null>(null);
+
+  // Treinos de fortalecimento / mobilidade colocados em cada dia
+  useEffect(() => {
+    (async () => {
+      const { data } = await supabase
+        .from("athlete_fortalecimentos")
+        .select("*")
+        .eq("athlete_id", athleteId)
+        .order("position");
+      setFortalecimentos((data as AthleteFortalecimento[]) || []);
+    })();
+  }, [athleteId]);
+
+  function doDia(dia: string) {
+    return fortalecimentos.filter((f) => (f as any).dia === dia);
+  }
+
+  async function salvarVideo(f: AthleteFortalecimento, n: number, url: string) {
+    const campo = `ex${n}_video`;
+    setFortalecimentos((prev) => prev.map((x) => (x.id === f.id ? ({ ...x, [campo]: url } as AthleteFortalecimento) : x)));
+    await supabase.from("athlete_fortalecimentos").update({ [campo]: url }).eq("id", f.id);
+  }
 
   function getExtra(dia: string) {
     return extras.find((e) => e.dia === dia);
@@ -90,12 +117,13 @@ export default function RcpExtrasPanel({
 
   const diaLabel = DIAS.find((d) => d.key === selectedDia)?.label;
   const extraSelecionado = selectedDia ? getExtra(selectedDia) : undefined;
+  const fortDoDiaSelecionado = selectedDia ? doDia(selectedDia) : [];
 
   return (
     <div>
       <div className="grid grid-cols-2 gap-2 mb-4">
         {DIAS.map((d) => {
-          const hasText = !!getExtra(d.key)?.texto || !!getExtra(d.key)?.crossfit_texto;
+          const hasText = !!getExtra(d.key)?.texto || !!getExtra(d.key)?.crossfit_texto || doDia(d.key).length > 0;
           const status = getStatus(d.key);
           const isSelected = selectedDia === d.key;
           return (
@@ -160,6 +188,44 @@ export default function RcpExtrasPanel({
             <h3 className="font-extrabold text-[14px] mb-3" style={{ color: "#22c55e" }}>
               {diaLabel} · Atividades extras
             </h3>
+            {fortDoDiaSelecionado.map((f) => (
+              <div key={f.id} className="mb-4 p-3 rounded-lg" style={{ background: "#101012", border: "1px solid rgba(249,115,22,0.35)" }}>
+                <h4 className="font-extrabold text-[13px] mb-1" style={{ color: "#f97316" }}>
+                  {f.titulo}
+                </h4>
+                {f.descricao && (
+                  <p className="text-xs mb-3" style={{ color: "#9a9a9f" }}>{f.descricao}</p>
+                )}
+                <div className="flex flex-col gap-2">
+                  {EX_SLOTS.filter((n) => (f as any)[`ex${n}_mov`]).map((n) => (
+                    <div key={n} className="p-3 rounded-lg" style={{ background: "#18191c", border: "1px solid rgba(255,255,255,0.08)" }}>
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-[11px] font-extrabold" style={{ color: "#f97316" }}>{(f as any)[`ex${n}_sr`]}</span>
+                        <span className="text-sm font-semibold flex-1" style={{ color: "#f2f2f0" }}>{(f as any)[`ex${n}_mov`]}</span>
+                        <button
+                          type="button"
+                          onClick={() => setVideoAberto({ f, n })}
+                          title="Ver vídeo"
+                          className="flex-shrink-0 flex items-center justify-center rounded-md"
+                          style={{
+                            width: 32,
+                            height: 32,
+                            fontSize: 15,
+                            background: (f as any)[`ex${n}_video`] ? "rgba(34,197,94,0.14)" : "#1f2024",
+                            border: `1px solid ${(f as any)[`ex${n}_video`] ? "rgba(34,197,94,0.4)" : "rgba(255,255,255,0.16)"}`,
+                          }}
+                        >
+                          🎥
+                        </button>
+                      </div>
+                      {(f as any)[`ex${n}_rest`] && (
+                        <div className="text-[11px]" style={{ color: "#9a9a9f" }}>REST {(f as any)[`ex${n}_rest`]}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
             {editable ? (
               <textarea
                 key={`ex-${selectedDia}`}
@@ -190,6 +256,16 @@ export default function RcpExtrasPanel({
         <div className="text-center text-sm py-8" style={{ color: "#6c6c72" }}>
           {editable ? "Clica em um dia da semana pra escrever." : "Toque em um dia da semana pra ver."}
         </div>
+      )}
+
+      {videoAberto && (
+        <VideoModal
+          title={`${videoAberto.f.titulo} · Exercício ${videoAberto.n}`}
+          initialUrl={(videoAberto.f as any)[`ex${videoAberto.n}_video`] || ""}
+          editable={editable}
+          onClose={() => setVideoAberto(null)}
+          onSave={(url) => salvarVideo(videoAberto.f, videoAberto.n, url)}
+        />
       )}
     </div>
   );
