@@ -17,13 +17,14 @@ function toInt(d: Date) {
 }
 
 // Segunda-feira da semana alvo (no horário de Brasília).
-// Se hoje é domingo, pega a semana que começa amanhã. Nos outros dias, a semana atual.
+// Sábado e domingo: pega a semana que começa na próxima segunda.
+// De segunda a sexta: pega a semana atual.
 function defaultMonday(): Date {
   const ymd = new Date().toLocaleDateString("en-CA", { timeZone: TZ }); // AAAA-MM-DD
   const [y, m, d] = ymd.split("-").map(Number);
   const today = new Date(Date.UTC(y, m - 1, d));
-  const wd = today.getUTCDay(); // 0 = domingo
-  const diff = wd === 0 ? 1 : 1 - wd;
+  const wd = today.getUTCDay(); // 0 = domingo, 6 = sábado
+  const diff = wd === 0 ? 1 : wd === 6 ? 2 : 1 - wd;
   today.setUTCDate(today.getUTCDate() + diff);
   return today;
 }
