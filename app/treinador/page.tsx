@@ -9,7 +9,6 @@ import VideoModal from "@/components/VideoModal";
 const SEMANAS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const EX_SLOTS = [1, 2, 3, 4, 5, 6];
 const TIPOS = ["Mobilidade", "Fortalecimento"] as const;
-const SEM_CLASSIFICACAO = "__sem";
 const NIVEIS = [1, 2, 3, 4, 5];
 const ORDEM_REGIOES = [
   "Ombro",
@@ -26,7 +25,7 @@ const ORDEM_REGIOES = [
   "Puxada (pull-up)",
 ];
 
-type Secao = "rcp" | "fortalecimentos";
+type Secao = "rcp" | "Mobilidade" | "Fortalecimento";
 type Tpl = TreinadorTemplate & { tipo?: string | null; regiao?: string | null; nivel?: number | null };
 
 function normalizar(texto: string) {
@@ -51,7 +50,6 @@ export default function TreinadorPage() {
   const [secao, setSecao] = useState<Secao>("rcp");
   const [grupo, setGrupo] = useState<"Superior" | "Inferior">("Superior");
   const [semana, setSemana] = useState(1);
-  const [tipo, setTipo] = useState<string>("Mobilidade");
   const [regiao, setRegiao] = useState<string | null>(null);
   const [novaRegiao, setNovaRegiao] = useState("");
   const [videoAberto, setVideoAberto] = useState<{ f: TreinadorTemplate; n: number } | null>(null);
@@ -72,6 +70,9 @@ export default function TreinadorPage() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Tipo atual (Mobilidade ou Fortalecimento) vem da aba escolhida lá em cima
+  const tipo: string = secao === "rcp" ? "Mobilidade" : secao;
 
   function setAviso(id: string, ok: boolean, texto: string) {
     setAvisos((prev) => ({ ...prev, [id]: { ok, texto } }));
@@ -95,7 +96,7 @@ export default function TreinadorPage() {
   }
 
   async function addNivel() {
-    if (tipo === SEM_CLASSIFICACAO || !regiaoSel) return;
+    if (!regiaoSel) return;
     const doGrupo = fortalecimentos.filter((t) => t.tipo === tipo && t.regiao === regiaoSel);
     const proximo = Math.max(0, ...doGrupo.map((t) => t.nivel || 0)) + 1;
     await criarTemplate(tipo, regiaoSel, proximo);
@@ -103,7 +104,7 @@ export default function TreinadorPage() {
 
   async function addRegiao() {
     const nome = novaRegiao.trim();
-    if (!nome || tipo === SEM_CLASSIFICACAO) return;
+    if (!nome) return;
     await criarTemplate(tipo, nome, 1);
     setRegiao(nome);
     setNovaRegiao("");
@@ -126,7 +127,7 @@ export default function TreinadorPage() {
       setAviso(f.id, false, "Erro ao salvar: " + error.message);
       return;
     }
-    if (campo === "tipo") setTipo(String(v));
+    if (campo === "tipo") setSecao(String(v) as Secao);
     if (campo === "regiao") setRegiao(String(v));
   }
 
@@ -249,20 +250,19 @@ export default function TreinadorPage() {
   const smallInputStyle = { ...inputStyle, width: 90 };
   const bloco = getRcpBloco(grupo, semana);
 
-  // ---- Biblioteca de fortalecimento / mobilidade (por tipo, região e nível)
+  // ---- Biblioteca (uma aba para Mobilidade e outra para Fortalecimento; dentro, região e nível)
   const fortalecimentos = templates.filter((t) => t.categoria === "fortalecimento") as Tpl[];
-  const semClassificacao = fortalecimentos.filter((t) => !t.tipo || !t.regiao);
   const doTipo = fortalecimentos.filter((t) => t.tipo === tipo);
-  const regioes = Array.from(new Set(doTipo.map((t) => t.regiao as string))).sort(
+  const regioes = Array.from(new Set(doTipo.map((t) => t.regiao as string).filter(Boolean))).sort(
     (a, b) => posicaoRegiao(a) - posicaoRegiao(b) || a.localeCompare(b, "pt-BR")
   );
   const todasRegioes = Array.from(new Set(fortalecimentos.map((t) => t.regiao).filter(Boolean) as string[])).sort(
     (a, b) => posicaoRegiao(a) - posicaoRegiao(b) || a.localeCompare(b, "pt-BR")
   );
-  const regiaoSel = tipo === SEM_CLASSIFICACAO ? null : regiao && regioes.includes(regiao) ? regiao : regioes[0] || null;
-  const niveisDaRegiao = (
-    tipo === SEM_CLASSIFICACAO ? semClassificacao : doTipo.filter((t) => t.regiao === regiaoSel)
-  ).sort((a, b) => (a.nivel || 0) - (b.nivel || 0) || (a.position || 0) - (b.position || 0));
+  const regiaoSel = regiao && regioes.includes(regiao) ? regiao : regioes[0] || null;
+  const niveisDaRegiao = doTipo
+    .filter((t) => t.regiao === regiaoSel)
+    .sort((a, b) => (a.nivel || 0) - (b.nivel || 0) || (a.position || 0) - (b.position || 0));
 
   if (loading) {
     return <div className="app-shell flex items-center justify-center" style={{ minHeight: "100vh", color: "#9a9a9f" }}>Carregando...</div>;
@@ -362,11 +362,12 @@ export default function TreinadorPage() {
       <div className="flex gap-1.5 mb-5 overflow-x-auto pb-0.5" style={{ borderBottom: "2px solid rgba(255,255,255,0.09)" }}>
         {[
           { key: "rcp", label: "Protocolo RCP" },
-          { key: "fortalecimentos", label: "Fortalecimento / Mobilidade" },
+          { key: "Mobilidade", label: "Mobilidade" },
+          { key: "Fortalecimento", label: "Fortalecimento" },
         ].map((t) => (
           <button
             key={t.key}
-            onClick={() => setSecao(t.key as Secao)}
+            onClick={() => { setSecao(t.key as Secao); setRegiao(null); }}
             className="flex-shrink-0 px-4 py-2.5 text-[13px] font-extrabold rounded-full"
             style={chipStyle(secao === t.key, "gold")}
           >
@@ -414,68 +415,42 @@ export default function TreinadorPage() {
         </div>
       )}
 
-      {secao === "fortalecimentos" && (
+      {secao !== "rcp" && (
         <div>
-          <div className="flex gap-2 mb-3">
-            {TIPOS.map((t) => (
+          <div className="flex gap-2 mb-3 overflow-x-auto pb-0.5">
+            {regioes.map((r) => (
               <button
-                key={t}
-                onClick={() => { setTipo(t); setRegiao(null); }}
-                className="flex-1 py-2.5 rounded-lg text-[13px] font-extrabold"
-                style={chipStyle(tipo === t, "blue")}
+                key={r}
+                onClick={() => setRegiao(r)}
+                className="flex-shrink-0 px-4 py-2.5 rounded-full text-[13px] font-extrabold"
+                style={chipStyle(regiaoSel === r, "blue")}
               >
-                {t}
+                {r}
               </button>
             ))}
-            {semClassificacao.length > 0 && (
-              <button
-                onClick={() => { setTipo(SEM_CLASSIFICACAO); setRegiao(null); }}
-                className="flex-shrink-0 px-3 py-2.5 rounded-lg text-[12px] font-extrabold"
-                style={chipStyle(tipo === SEM_CLASSIFICACAO, "gold")}
-              >
-                Sem classificação ({semClassificacao.length})
-              </button>
+            {regioes.length === 0 && (
+              <div className="text-[12px] py-2" style={{ color: "#6c6c72" }}>
+                Nenhuma região em {tipo} ainda. Crie a primeira logo abaixo.
+              </div>
             )}
           </div>
 
-          {tipo !== SEM_CLASSIFICACAO && (
-            <div className="flex gap-2 mb-3 overflow-x-auto pb-0.5">
-              {regioes.map((r) => (
-                <button
-                  key={r}
-                  onClick={() => setRegiao(r)}
-                  className="flex-shrink-0 px-4 py-2.5 rounded-full text-[13px] font-extrabold"
-                  style={chipStyle(regiaoSel === r, "gold")}
-                >
-                  {r}
-                </button>
-              ))}
-              {regioes.length === 0 && (
-                <div className="text-[12px] py-2" style={{ color: "#6c6c72" }}>
-                  Nenhuma região em {tipo} ainda. Crie a primeira logo abaixo.
-                </div>
-              )}
-            </div>
-          )}
-
-          {tipo !== SEM_CLASSIFICACAO && (
-            <div className="flex gap-2 mb-4">
-              <input
-                value={novaRegiao}
-                onChange={(e) => setNovaRegiao(e.target.value)}
-                placeholder={`Nova região de ${tipo.toLowerCase()} (ex: Lombar, Cervical)`}
-                className="flex-1 px-3 py-2.5 rounded-lg text-sm"
-                style={inputStyle}
-              />
-              <button
-                onClick={addRegiao}
-                className="px-4 rounded-lg font-extrabold text-sm"
-                style={{ background: "#d4af37", color: "#1a1400", border: "none" }}
-              >
-                + Região
-              </button>
-            </div>
-          )}
+          <div className="flex gap-2 mb-4">
+            <input
+              value={novaRegiao}
+              onChange={(e) => setNovaRegiao(e.target.value)}
+              placeholder={`Nova região de ${tipo.toLowerCase()} (ex: Lombar, Cervical)`}
+              className="flex-1 px-3 py-2.5 rounded-lg text-sm"
+              style={inputStyle}
+            />
+            <button
+              onClick={addRegiao}
+              className="px-4 rounded-lg font-extrabold text-sm"
+              style={{ background: "#d4af37", color: "#1a1400", border: "none" }}
+            >
+              + Região
+            </button>
+          </div>
 
           <div className="text-[11px] mb-4" style={{ color: "#6c6c72" }}>
             Cada região tem os níveis em sequência. Escreva o nome do(s) aluno(s) no nível dele (separados por vírgula) — só eles recebem essa cópia no plano deles.
@@ -632,7 +607,7 @@ export default function TreinadorPage() {
             ))}
           </div>
 
-          {tipo !== SEM_CLASSIFICACAO && regiaoSel && (
+          {regiaoSel && (
             <button
               onClick={addNivel}
               className="w-full mt-4 py-3 rounded-lg font-extrabold text-sm"
