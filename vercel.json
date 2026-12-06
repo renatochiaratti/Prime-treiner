@@ -3,6 +3,10 @@
     {
       "path": "/api/sync-sugarwod",
       "schedule": "0 17 * * 6"
+    },
+    {
+      "path": "/api/sync-sugarwod",
+      "schedule": "0 1 * * 1"
     }
   ]
 }
