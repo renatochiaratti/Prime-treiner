@@ -21,6 +21,9 @@ const SLOTS = Array.from({ length: EX_MAX }, (_, i) => i + 1);
 // Programas em que o aluno anota o tempo de cada linha
 const PROGRAMAS_COM_TEMPO = ["Hyrox", "Corrida"];
 
+// Programas em que cada sessão (nível) precisa ser feita mais de uma vez antes de subir
+const REPETE_SESSAO: Record<string, number> = { "Glúteo e Posterior": 2 };
+
 type Sessao = {
   id: string;
   titulo: string;
@@ -39,6 +42,7 @@ type ProgramaAluno = {
   concluido: boolean;
   ultima_feita_em: string | null;
   dias: string | null;
+  feitas_na_sessao?: number | null;
 };
 
 type Registro = {
@@ -203,10 +207,23 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
       // sem problema
     }
 
-    if (proxima) {
-      await salvar(p, { sessao_atual: proxima.nivel as number, ultima_feita_em: hojeLocal() });
+    const repete = REPETE_SESSAO[p.programa] || 1;
+    const feitas = (p.feitas_na_sessao || 0) + 1;
+    if (feitas < repete) {
+      // ainda não completou as repetições desse nível: fica no mesmo
+      await salvar(p, { feitas_na_sessao: feitas, ultima_feita_em: hojeLocal() });
+    } else if (proxima) {
+      await salvar(p, {
+        sessao_atual: proxima.nivel as number,
+        ultima_feita_em: hojeLocal(),
+        ...(repete > 1 ? { feitas_na_sessao: 0 } : {}),
+      });
     } else {
-      await salvar(p, { concluido: true, ultima_feita_em: hojeLocal() });
+      await salvar(p, {
+        concluido: true,
+        ultima_feita_em: hojeLocal(),
+        ...(repete > 1 ? { feitas_na_sessao: 0 } : {}),
+      });
     }
   }
 
@@ -217,7 +234,12 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
         ? lista.find((s) => (s.nivel || 0) > p.sessao_atual)
         : [...lista].reverse().find((s) => (s.nivel || 0) < p.sessao_atual);
     if (!alvo) return;
-    await salvar(p, { sessao_atual: alvo.nivel as number, concluido: false, ultima_feita_em: null });
+    await salvar(p, {
+      sessao_atual: alvo.nivel as number,
+      concluido: false,
+      ultima_feita_em: null,
+      ...((REPETE_SESSAO[p.programa] || 1) > 1 ? { feitas_na_sessao: 0 } : {}),
+    });
   }
 
   async function encerrar(p: ProgramaAluno) {
@@ -333,7 +355,12 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
           const posicao = lista.findIndex((s) => s.nivel === p.sessao_atual) + 1;
           const total = lista.length;
           const feitoHoje = p.ultima_feita_em === hoje;
-          const pct = total > 0 ? Math.round(((p.concluido ? total : posicao - 1) / total) * 100) : 0;
+          const repete = REPETE_SESSAO[p.programa] || 1;
+          const feitasNivel = p.feitas_na_sessao || 0;
+          const pct =
+            total > 0
+              ? Math.round(((p.concluido ? total * repete : (posicao - 1) * repete + feitasNivel) / (total * repete)) * 100)
+              : 0;
           const comTempo = PROGRAMAS_COM_TEMPO.includes(p.programa);
           const digitados = tempos[chave(p)] || {};
           const soma = somaLinhas(p);
@@ -349,7 +376,11 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
                   {p.programa}
                 </h3>
                 <span className="text-[11px] font-extrabold" style={{ color: "#9a9a9f" }}>
-                  {p.concluido ? "Concluído" : `Sessão ${posicao > 0 ? posicao : "?"} de ${total}`}
+                  {p.concluido
+                    ? "Concluído"
+                    : repete > 1
+                    ? `Nível ${posicao > 0 ? posicao : "?"} de ${total} · treino ${feitasNivel + 1} de ${repete}`
+                    : `Sessão ${posicao > 0 ? posicao : "?"} de ${total}`}
                 </span>
               </div>
 
@@ -484,7 +515,11 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
 
                   {feitoHoje ? (
                     <div className="text-[12px] font-bold text-center py-2" style={{ color: "#22c55e" }}>
-                      ✓ Sessão de hoje feita. A próxima já está liberada pra amanhã.
+                      {repete > 1
+                        ? feitasNivel > 0
+                          ? "✓ Treino de hoje feito. Na próxima semana repete esse mesmo nível."
+                          : "✓ Treino de hoje feito. Na próxima semana você sobe pro próximo nível."
+                        : "✓ Sessão de hoje feita. A próxima já está liberada pra amanhã."}
                     </div>
                   ) : (
                     <button
@@ -596,7 +631,9 @@ export default function ProgramasPanel({ athleteId, editable, dia }: { athleteId
                 >
                   <option value="">Começa em…</option>
                   {sessoesDo(novoPrograma).map((s) => (
-                    <option key={s.id} value={String(s.nivel)}>Sessão {s.nivel}</option>
+                    <option key={s.id} value={String(s.nivel)}>
+                      {(REPETE_SESSAO[novoPrograma] || 1) > 1 ? "Nível" : "Sessão"} {s.nivel}
+                    </option>
                   ))}
                 </select>
               </div>
